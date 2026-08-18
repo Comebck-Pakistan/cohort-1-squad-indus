@@ -38,6 +38,7 @@ export const bakersTable = sweetTooth.table("bakers", {
     availabilityHours?: string;
     dietaryPolicy?: string;
     activeOffers?: string;
+    whatsappPhoneNumberId?: string;
     pickupAddress?: string;
     allowPickup?: boolean;
     allowDelivery?: boolean;
