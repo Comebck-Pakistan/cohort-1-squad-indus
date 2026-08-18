@@ -16,116 +16,33 @@ import { seedBakerDemoData, syncBakerStats } from "./lib/seed-baker-demo.js";
 import { seedFullFeaturePack } from "./lib/seed-feature-packs.js";
 import { reindexBakerKnowledge } from "./lib/rag/indexer.js";
 import { hashPassword } from "./lib/auth.js";
-import {
-  DEMO_BAKER_PROFILES,
-  DEMO_PASSWORDS,
-  DEMO_SLUGS,
-  type DemoProductSeed,
-  type DemoSlug,
-} from "./lib/demo-bakers.js";
+import path from "node:path";
 
-export { DEMO_BAKER_PROFILES, DEMO_PASSWORDS, DEMO_SLUGS };
-export type { DemoSlug };
+const DEMO_PASSWORDS: Record<string, string> = {
+  "sana-sweet-studio": "SanaSweet2026!",
+  "fatima-cakery": "FatimaCake2026!",
+  "amna-bakes": "AmnaBakes2026!",
+};
 
-async function ensureStarterProducts(bakerId: number, products: DemoProductSeed[]): Promise<void> {
-  const [{ count }] = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(productsTable)
-    .where(eq(productsTable.bakerId, bakerId));
-  if (count > 0) return;
+const DEMO_SLUGS = ["sana-sweet-studio", "fatima-cakery", "amna-bakes"] as const;
 
-  await db.insert(productsTable).values(
-    products.map((product) => ({
-      bakerId,
-      name: product.name,
-      description: product.description,
-      basePricePkr: product.basePricePkr,
-      recipeCostPkr: product.recipeCostPkr,
-      sizes: product.sizes,
-      variants: [],
-      isEgglessAvailable: product.isEgglessAvailable,
-      isAvailable: true,
-      leadTimeDays: product.leadTimeDays,
-      category: product.category,
-      occasionTags: product.occasionTags,
-      dietaryTags: product.dietaryTags,
-      ingredients: product.ingredients,
-      allergens: product.allergens,
-      photoUrl: product.photoUrl,
-      isBestSeller: product.isBestSeller,
-      isTopRated: product.isTopRated,
-      displayOrder: product.displayOrder,
-    })),
-  );
-}
+const PHONE_BASE: Record<string, string> = {
+  "sana-sweet-studio": "+92300123",
+  "fatima-cakery": "+92321876",
+  "amna-bakes": "+92311555",
+};
 
-export async function ensureDemoBaker(slug: DemoSlug) {
-  const profile = DEMO_BAKER_PROFILES[slug];
-  const passwordHash = hashPassword(DEMO_PASSWORDS[slug]);
-  const [existing] = await db.select().from(bakersTable).where(eq(bakersTable.slug, slug)).limit(1);
+const AREAS: Record<string, string[]> = {
+  "sana-sweet-studio": ["Gulberg", "Model Town", "DHA Phase 1", "Johar Town"],
+  "fatima-cakery": ["Clifton", "Defence", "Bahadurabad", "Gulshan-e-Iqbal"],
+  "amna-bakes": ["F-7", "F-8", "G-9", "Blue Area"],
+};
 
-  if (existing) {
-    await db
-      .update(bakersTable)
-      .set({
-        passwordHash,
-        marketplaceVisible: true,
-        email: profile.email,
-        businessName: profile.businessName,
-        ownerName: profile.ownerName,
-      })
-      .where(eq(bakersTable.id, existing.id));
-    await ensureStarterProducts(existing.id, profile.products);
-    console.log(`Demo baker ready: ${profile.businessName} (#${existing.id})`);
-    return existing;
-  }
-
-  try {
-    const [created] = await db
-      .insert(bakersTable)
-      .values({
-        businessName: profile.businessName,
-        ownerName: profile.ownerName,
-        tagline: profile.tagline,
-        bio: profile.bio,
-        city: profile.city,
-        area: profile.area,
-        whatsappNumber: profile.whatsappNumber,
-        email: profile.email,
-        passwordHash,
-        deliveryAreas: profile.deliveryAreas,
-        marketplaceVisible: true,
-        subscriptionPlan: profile.subscriptionPlan,
-        agentActive: profile.agentActive,
-        whatsappAgentEnabled: profile.whatsappAgentEnabled,
-        instagramAgentEnabled: profile.instagramAgentEnabled,
-        trialEndsAt: profile.trialDays ? new Date(Date.now() + profile.trialDays * 86400000) : null,
-        slug,
-        photoUrl: profile.photoUrl,
-        agentConfig: {
-          customGreeting: profile.greeting,
-          autoReplyEnabled: profile.agentActive,
-          allowPickup: true,
-          allowDelivery: true,
-        },
-      })
-      .returning();
-
-    await ensureStarterProducts(created.id, profile.products);
-    console.log(`Created demo baker: ${profile.businessName} (#${created.id})`);
-    return created;
-  } catch (error) {
-    const [byEmail] = await db.select().from(bakersTable).where(eq(bakersTable.email, profile.email)).limit(1);
-    if (!byEmail) throw error;
-    await db
-      .update(bakersTable)
-      .set({ passwordHash, marketplaceVisible: true, slug, businessName: profile.businessName, ownerName: profile.ownerName })
-      .where(eq(bakersTable.id, byEmail.id));
-    await ensureStarterProducts(byEmail.id, profile.products);
-    console.log(`Reused existing baker email for demo: ${profile.businessName} (#${byEmail.id})`);
-    return byEmail;
-  }
-}
+const CHANNELS: Record<string, { wa: boolean; ig: boolean }> = {
+  "sana-sweet-studio": { wa: true, ig: true },
+  "fatima-cakery": { wa: true, ig: false },
+  "amna-bakes": { wa: false, ig: false },
+};
 
 export async function enrichPitchData(): Promise<void> {
   for (const slug of DEMO_SLUGS) {
@@ -190,7 +107,8 @@ export async function enrichPitchData(): Promise<void> {
   console.log("Pitch enrich complete.");
 }
 
-const isDirectRun = /(?:^|[\\/])seed-enrich\.(?:ts|js|mjs)$/.test(process.argv[1] ?? "");
+const entrypoint = process.argv[1] ? path.basename(process.argv[1]).toLowerCase() : "";
+const isDirectRun = ["seed-enrich.ts", "seed-enrich.js", "seed-enrich.mjs"].includes(entrypoint);
 
 if (isDirectRun) {
   enrichPitchData()
