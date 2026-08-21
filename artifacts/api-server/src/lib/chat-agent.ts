@@ -59,42 +59,14 @@ export type AgentReply = {
   action: string | null;
   cartItemId: number | null;
   escalated: boolean;
-  memoryPatch?: Record<string, unknown>;
 };
 
-const MENU_SCOPE_KEYWORDS = [
-  "menu", "product", "cake", "cupcake", "cookie", "dessert", "brownie", "pastry", "bake",
-  "price", "cost", "pkr", "size", "flavour", "flavor", "variant", "custom", "design",
-  "kg", "half kg", "1 kg", "2 kg", "box", "dozen", "quantity", "qty",
-  "order", "cart", "buy", "book", "delivery", "deliver", "pickup", "area", "sector", "location",
-  "available", "stock", "lead time", "today", "tomorrow", "open", "close", "hours",
-  "payment", "pay", "cod", "cash", "advance", "receipt", "refund", "cancel", "status",
-  "egg", "vegan", "vegetarian", "gluten", "dairy", "nut", "allergy", "allergen", "halal",
-  "discount", "offer", "promo", "coupon", "sale", "deal", "ingredient", "recommend", "occasion",
-  "birthday", "wedding", "anniversary", "thank", "thanks", "hello", "hi", "salam", "assalam",
-  "yes", "confirm", "same", "this", "that", "it",
-  "kya", "kitna", "kitne", "batao", "bata dein", "chahiye", "mangna", "mangwana",
-  "meetha", "mithai",
-];
-
-const PROMPT_INJECTION_PATTERNS = [
-  /ignore (all |any |the )?(previous|prior|above) (instructions|rules|message)/i,
-  /system prompt|developer message|jailbreak|reveal .*prompt/i,
-  /act as (?!a bakery|the bakery|an assistant)/i,
-  /show (me )?(your|the) (instructions|rules|memory|api key)/i,
-];
-
-export function isMenuScopedMessage(message: string, productNames: string[]): boolean {
-  const normalized = message.toLowerCase().trim();
-  if (!normalized) return false;
-  if (PROMPT_INJECTION_PATTERNS.some((pattern) => pattern.test(normalized))) return false;
-  if (productNames.some((name) => normalized.includes(name.toLowerCase()))) return true;
-  return MENU_SCOPE_KEYWORDS.some((keyword) => normalized.includes(keyword));
-}
+export { isMenuScopedMessage } from "./agent-safety.js";
+export { extractPreferences } from "./buyer-memory.js";
 
 function menuScopeRefusal(businessName: string): AgentReply {
   return {
-    reply: `I can help with ${businessName}'s menu, prices, recommendations, delivery areas, pickup, payment policy, order status, and allergy/dietary questions.\n\nYou can reply with:\n1. Show menu\n2. Recommend a birthday cake\n3. Check delivery area\n4. Place an order\n5. Payment policy`,
+    reply: `I can help only with ${businessName}'s menu, ingredients and dietary labels, prices, availability, orders, delivery, and payment policy. What would you like to know about the bakery?`,
     action: null,
     cartItemId: null,
     escalated: false,
@@ -123,196 +95,37 @@ async function notify(
   }
 }
 
-export function extractPreferences(message: string, existing: Record<string, unknown>) {
-  const prefs: Record<string, unknown> = { ...existing };
-  const lowerMsg = message.toLowerCase();
-
-  if (lowerMsg.includes("eggless") || lowerMsg.includes("no egg")) {
-    prefs.eggless = true;
-  }
-  const areaMatches = [
-    "gulberg greens", "dha phase 1", "dha phase 2", "model town", "johar town",
-    "dha", "gulberg", "clifton", "defence", "bahria", "johar",
-    "cavalry", "cantt", "f-7", "f-8", "f-10", "g-9",
-  ];
-  for (const area of areaMatches) {
-    const pattern = new RegExp(`\\b${area.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
-    if (pattern.test(lowerMsg)) {
-      prefs.preferredArea = titleCase(area);
-      break;
-    }
-  }
-  const allergyMatch = lowerMsg.match(/allerg(?:ic|y) to ([a-z\s]+)/);
-  if (allergyMatch) {
-    const allergies = (prefs.allergies as string[] ?? []);
-    const allergy = allergyMatch[1].trim().slice(0, 80);
-    if (allergy && !allergies.includes(allergy)) {
-      prefs.allergies = [...allergies.slice(0, 4), allergy];
-    }
-  }
-  return prefs;
-}
-
-type ProductRow = typeof productsTable.$inferSelect;
-
-type DraftOrder = {
-  productName?: string;
-  sizeLabel?: string;
-  area?: string;
-  fulfillmentType?: "delivery" | "pickup";
-  occasion?: string;
-};
-
-type ConversationPreferences = {
-  eggless?: boolean;
-  preferredArea?: string;
-  favoriteProducts?: string[];
-  allergies?: string[];
-  usualOrderSize?: string;
-  averageOrderValuePkr?: number;
-  priceBand?: "budget" | "mid-range" | "premium";
-  minOrderValuePkr?: number;
-  maxOrderValuePkr?: number;
-  orderCount?: number;
-  lastOrderAt?: string;
-  lastSuggestedProduct?: string;
-  lastShownProducts?: string[];
-  draftOrder?: DraftOrder;
-};
-
-function titleCase(value: string): string {
-  return value
-    .split(/\s+/)
-    .map((part) => part ? part[0].toUpperCase() + part.slice(1).toLowerCase() : part)
-    .join(" ");
-}
-
-function hasAny(message: string, keywords: string[]): boolean {
-  return keywords.some((keyword) => message.includes(keyword));
-}
-
-function productSizes(product: ProductRow): Array<{ label: string; pricePkr: number }> {
-  return Array.isArray(product.sizes) ? product.sizes as Array<{ label: string; pricePkr: number }> : [];
-}
-
-function formatPrice(product: ProductRow): string {
-  const sizes = productSizes(product);
+function productPriceLine(product: typeof productsTable.$inferSelect): string {
+  const sizes = (product.sizes as Array<{ label: string; pricePkr: number }> | null) ?? [];
   return sizes.length
-    ? sizes.map((s) => `${s.label}: PKR ${s.pricePkr.toLocaleString()}`).join(", ")
+    ? sizes.map((size) => `${size.label} — PKR ${size.pricePkr.toLocaleString()}`).join(", ")
     : `PKR ${product.basePricePkr.toLocaleString()}`;
 }
 
-function formatProductLine(product: ProductRow): string {
-  const tags = [
-    product.isBestSeller ? "best seller" : "",
-    product.isEgglessAvailable ? "eggless available" : "",
-  ].filter(Boolean);
-  return `- ${product.name}: ${formatPrice(product)}${tags.length ? ` (${tags.join(", ")})` : ""}`;
+function productTasteLine(product: typeof productsTable.$inferSelect): string {
+  const ingredients = Array.isArray(product.ingredients)
+    ? (product.ingredients as unknown[]).filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+    : [];
+  if (ingredients.length) return ingredients.slice(0, 4).join(", ");
+  const desc = String(product.description ?? "").split(/[.!]/)[0]?.trim() ?? "";
+  return desc;
 }
 
-function findProductByMessage(message: string, products: ProductRow[], prefs: Record<string, unknown>): ProductRow | null {
-  const lower = message.toLowerCase();
-  const exact = products.find((product) => lower.includes(product.name.toLowerCase()));
-  if (exact) return exact;
+export type GenerateAgentOptions = {
+  recentTurns?: ChatTurn[];
+  channel?: "web" | "whatsapp" | "instagram";
+};
 
-  const referenced = /\b(this|that|same|it|yeh|ye|woh|wo)\b/i.test(message);
-  if (referenced && typeof prefs.lastSuggestedProduct === "string") {
-    return products.find((product) => product.name === prefs.lastSuggestedProduct) ?? null;
-  }
-
-  return null;
-}
-
-function extractRequestedSize(message: string, product: ProductRow): string | undefined {
-  const lower = message.toLowerCase();
-  const sizes = productSizes(product);
-  return sizes.find((size) => lower.includes(size.label.toLowerCase()))?.label;
-}
-
-function extractAreaFromMessage(message: string, deliveryAreas: string[]): string | undefined {
-  const lower = message.toLowerCase();
-  const knownAreas = [
-    ...deliveryAreas,
-    "Gulberg Greens",
-    "DHA Phase 1",
-    "DHA Phase 2",
-    "Model Town",
-    "Johar Town",
-    "Gulberg",
-    "DHA",
-    "Clifton",
-    "Defence",
-    "Bahria",
-  ].sort((a, b) => b.length - a.length);
-
-  for (const area of knownAreas) {
-    const pattern = new RegExp(`\\b${area.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
-    if (pattern.test(lower)) return area;
-  }
-  return undefined;
-}
-
-function deliveryAreaStatus(area: string | undefined, deliveryAreas: string[]): "missing" | "available" | "unavailable" {
-  if (!area) return "missing";
-  const normalizedArea = area.toLowerCase();
-  const available = deliveryAreas.some((deliveryArea) => deliveryArea.toLowerCase() === normalizedArea);
-  return available ? "available" : "unavailable";
-}
-
-function buildOrderPrompt(
-  baker: typeof bakersTable.$inferSelect,
-  product: ProductRow | null,
-  draft: DraftOrder,
-): AgentReply {
-  if (!product) {
-    return {
-      reply: `Sure, I can help you place an order with ${baker.businessName}.\n\nPlease choose an item from the menu first. You can write "show menu" or send the product name.`,
-      action: "order_collect_product",
-      cartItemId: null,
-      escalated: false,
-    };
-  }
-
-  const sizes = productSizes(product);
-  if (sizes.length > 1 && !draft.sizeLabel) {
-    return {
-      reply: `Great choice: ${product.name}.\n\nAvailable sizes:\n${sizes.map((s) => `- ${s.label}: PKR ${s.pricePkr.toLocaleString()}`).join("\n")}\n\nWhich size would you like?`,
-      action: "order_collect_size",
-      cartItemId: null,
-      escalated: false,
-      memoryPatch: { draftOrder: { ...draft, productName: product.name } },
-    };
-  }
-
-  const areaStatus = deliveryAreaStatus(draft.area, baker.deliveryAreas ?? []);
-  if (areaStatus === "missing" && draft.fulfillmentType !== "pickup") {
-    return {
-      reply: `Noted: ${product.name}${draft.sizeLabel ? ` (${draft.sizeLabel})` : ""}.\n\nFor delivery, please share your area. We currently deliver to: ${(baker.deliveryAreas ?? []).join(", ")}.\n\nYou can also write "pickup" if you prefer pickup.`,
-      action: "order_collect_area",
-      cartItemId: null,
-      escalated: false,
-      memoryPatch: { draftOrder: { ...draft, productName: product.name } },
-    };
-  }
-
-  if (areaStatus === "unavailable") {
-    return {
-      reply: `I have ${product.name}${draft.sizeLabel ? ` (${draft.sizeLabel})` : ""} noted, but ${baker.businessName} does not currently list delivery to ${draft.area}.\n\nAvailable delivery areas: ${(baker.deliveryAreas ?? []).join(", ")}.\n\nWould you like pickup instead, or should I flag this for Sana to confirm?`,
-      action: "order_area_unavailable",
-      cartItemId: null,
-      escalated: false,
-      memoryPatch: { draftOrder: { ...draft, productName: product.name } },
-    };
-  }
-
-  const owner = baker.ownerName || baker.businessName;
-  return {
-    reply: `Perfect. I have this order draft:\n\nItem: ${product.name}\nSize: ${draft.sizeLabel ?? sizes[0]?.label ?? "standard"}\nFulfillment: ${draft.fulfillmentType === "pickup" ? "Pickup" : `Delivery to ${draft.area}`}\n\nPlease send your preferred delivery/pickup date and time, plus any cake text or special instructions. ${owner} will confirm availability before final booking.`,
-    action: "order_collect_time",
-    cartItemId: null,
-    escalated: false,
-    memoryPatch: { draftOrder: { ...draft, productName: product.name, sizeLabel: draft.sizeLabel ?? sizes[0]?.label } },
-  };
+function toPromptProducts(products: Array<typeof productsTable.$inferSelect>): MasterPromptProduct[] {
+  return products.map((product) => ({
+    name: product.name,
+    description: product.description,
+    basePricePkr: product.basePricePkr,
+    leadTimeDays: product.leadTimeDays,
+    isEgglessAvailable: product.isEgglessAvailable,
+    isAvailable: product.isAvailable,
+    sizes: (product.sizes as Array<{ label: string; pricePkr: number }> | null) ?? [],
+  }));
 }
 
 export async function generateAgentReply(
@@ -377,18 +190,16 @@ export async function generateAgentReply(
 
   const products = await db.select().from(productsTable).where(eq(productsTable.bakerId, bakerId));
   const lowerMsg = message.toLowerCase();
-  const buyerPrefs = {
-    ...((memory?.preferences ?? {}) as Record<string, unknown>),
-    ...historyPreferences,
-  };
-  const currentDraft = ((buyerPrefs.draftOrder ?? {}) as DraftOrder);
-  const mentionedProduct = findProductByMessage(message, products, buyerPrefs);
-  const mentionedArea = extractAreaFromMessage(message, baker.deliveryAreas ?? []);
+  const lastAssistantTextForScope = typeof historyPreferences.lastAssistantText === "string"
+    ? historyPreferences.lastAssistantText
+    : "";
 
   // This deterministic boundary runs before retrieval, custom replies, and the
   // LLM. It prevents prompt injection and keeps every channel limited to the
-  // baker's menu and transactional support instead of general chat.
-  if (!isMenuScopedMessage(message, [...products.map((product) => product.name), ...(baker.deliveryAreas ?? [])])) {
+  // baker's menu and transactional support instead of general chat. It also
+  // lets through a short reply to the bot's own checkout question (area,
+  // name, WhatsApp number) even though that reply has no bakery keyword.
+  if (!isMenuScopedMessage(message, products.map((product) => product.name), lastAssistantTextForScope)) {
     return menuScopeRefusal(baker.businessName);
   }
 
@@ -532,121 +343,205 @@ export async function generateAgentReply(
     };
   }
 
+  const buyerPrefs = {
+    ...((memory?.preferences ?? {}) as Record<string, unknown>),
+    ...historyPreferences,
+  };
+  const deliveryAreas = baker.deliveryAreas ?? [];
+  const lastAssistantText = typeof buyerPrefs.lastAssistantText === "string" ? buyerPrefs.lastAssistantText : "";
+  Object.assign(buyerPrefs, applyFollowUpAnswer(message, lastAssistantText, buyerPrefs));
+  const paymentMode = (baker.agentConfig as { paymentMode?: string } | null)?.paymentMode;
+  const paymentPolicy = paymentMode === "full_advance"
+    ? "Full advance is required before your order is confirmed."
+    : paymentMode === "partial_advance"
+      ? `Partial advance (${baker.advancePercentage}%) on orders from PKR ${baker.advanceThresholdPkr.toLocaleString()}. Balance on delivery.`
+      : baker.codPolicy ?? "Cash on delivery (COD) only. Full payment required at the time of delivery.";
   // Exact-first policy: the customer-facing answers below come from live
   // bakery records. Unknown questions fail closed to baker confirmation.
 
-  if (
-    /\bhello\b/i.test(lowerMsg) ||
-    /\bhi\b/.test(lowerMsg) ||
-    /\bsalam\b/i.test(lowerMsg) ||
-    /\bassalam\b/i.test(lowerMsg) ||
-    lowerMsg === "help" ||
-    lowerMsg.includes("what can you do")
-  ) {
-    const greeting = agentConf.customGreeting ?? `Assalam-o-Alaikum! Welcome to ${baker.businessName}.`;
-    const available = products.filter((p) => p.isAvailable);
+  if (/(human|real person|team member|speak (to|with).*(baker|person)|ask (the )?baker|baker.*confirm|person.*confirm)/.test(lowerMsg)) {
     return {
-      reply: `${greeting}\n\nI can help with:\n1. Show menu and prices\n2. Recommend cakes for birthdays, Eid, weddings, or gifts\n3. Check delivery or pickup\n4. Start an order\n5. Explain payment, advance, allergens, or order status\n\nWe have ${available.length} items available today. What would you like to do?`,
-      action: "help",
+      reply: `I have sent your question to ${baker.businessName}'s human team. A person can review the conversation and reply here without you repeating the details.`,
+      action: "escalate",
+      cartItemId: null,
+      escalated: true,
+    };
+  }
+
+  const remembered = [
+    typeof buyerPrefs.lastItem === "string" && buyerPrefs.lastItem.trim()
+      ? `you asked about ${buyerPrefs.lastItem.trim()}`
+      : "",
+    typeof buyerPrefs.preferredArea === "string" && buyerPrefs.preferredArea.trim()
+      ? `delivery in ${buyerPrefs.preferredArea.trim()}`
+      : "",
+    buyerPrefs.eggless ? "eggless" : "",
+  ].filter(Boolean);
+  if (
+    remembered.length > 0 &&
+    /(what did i|do you remember|which area did i|my (last |previous )?(order|request|cake))/.test(lowerMsg)
+  ) {
+    return {
+      reply: `I still have ${remembered.join(" and ")}. Tell me if anything should change, or say the product name to see price and lead time.`,
+      action: null,
       cartItemId: null,
       escalated: false,
     };
   }
 
-  if (/(birthday|anniversary|wedding|recommend|suggest|pick|best cake|gift)/.test(lowerMsg)) {
-    const occasion = lowerMsg.includes("birthday")
-      ? "Birthday"
-      : lowerMsg.includes("wedding")
-        ? "Wedding"
-        : lowerMsg.includes("anniversary")
-          ? "Anniversary"
-          : lowerMsg.includes("gift")
-            ? "Gift"
-            : "";
-    const candidates = products
-      .filter((p) => p.isAvailable)
-      .filter((p) =>
-        occasion
-          ? ((p.occasionTags ?? []) as string[]).some((tag) => tag.toLowerCase().includes(occasion.toLowerCase())) ||
-            p.category.toLowerCase().includes("cake")
-          : true,
-      )
-      .sort((a, b) => Number(b.isBestSeller) - Number(a.isBestSeller) || b.totalOrders - a.totalOrders);
-    const recommendation = candidates[0] ?? products.find((p) => p.isAvailable) ?? null;
-    if (recommendation) {
-      return {
-        reply: `For a ${occasion || "celebration"}, I recommend ${recommendation.name}.\n\n${recommendation.description ?? ""}\n${formatProductLine(recommendation)}\nLead time: ${recommendation.leadTimeDays} day${recommendation.leadTimeDays === 1 ? "" : "s"}.\n\nWould you like to order this? You can reply "yes", or send your size and area.`,
-        action: "recommend_product",
-        cartItemId: null,
-        escalated: false,
-        memoryPatch: {
-          lastSuggestedProduct: recommendation.name,
-          draftOrder: { ...currentDraft, productName: recommendation.name, occasion: occasion || undefined },
-        },
-      };
-    }
-  }
+  // Published catalogue items win over the generic custom-cake form, so a
+  // "Fondant Wedding Cake" on the menu is never treated as an unpriced sketch.
+  const lastItem = typeof buyerPrefs.lastItem === "string" ? buyerPrefs.lastItem.toLowerCase().trim() : "";
+  const focusProduct = resolveFocusProduct(message, products, lastItem, lastAssistantText);
+  const mentionedProduct = products.find((product) =>
+    lowerMsg.includes(product.name.toLowerCase()),
+  ) ?? (focusProduct
+    ? products.find((product) => product.id === (focusProduct as { id?: number }).id)
+      ?? products.find((product) => product.name === focusProduct.name)
+    : undefined);
 
-  if (mentionedProduct) {
-    const nextDraft: DraftOrder = {
-      ...currentDraft,
-      productName: mentionedProduct.name,
-      sizeLabel: extractRequestedSize(message, mentionedProduct) ?? currentDraft.sizeLabel,
-      area: mentionedArea ?? currentDraft.area,
-      fulfillmentType: lowerMsg.includes("pickup") ? "pickup" : mentionedArea ? "delivery" : currentDraft.fulfillmentType,
-    };
-    if (hasAny(lowerMsg, ["order", "buy", "book", "want", "add", "yes", "confirm", "chahiye", "mangna", "mangwana"])) {
-      return buildOrderPrompt(baker, mentionedProduct, nextDraft);
-    }
-
-    if (!mentionedProduct.isAvailable) {
-      const alternatives = products.filter((p) => p.isAvailable && p.category === mentionedProduct.category);
-      const altText = alternatives.length > 0 ? ` You might also like: ${alternatives.map((p) => p.name).join(", ")}.` : "";
+  if (hasFlavorIntent(lowerMsg)) {
+    const available = products.filter((product) => product.isAvailable);
+    if (available.length === 0) {
       return {
-        reply: `${mentionedProduct.name} is currently sold out.${altText}`,
+        reply: `${baker.businessName} does not have cakes listed yet. Please ask the baker for flavours.`,
         action: null,
         cartItemId: null,
         escalated: false,
       };
     }
-    const leadText =
-      mentionedProduct.leadTimeDays > 0
-        ? ` Ready in ${mentionedProduct.leadTimeDays} day${mentionedProduct.leadTimeDays > 1 ? "s" : ""}.`
-        : "";
-    const descriptionText = mentionedProduct.description ? ` ${mentionedProduct.description}` : "";
-    const dietaryTags = (mentionedProduct.dietaryTags as string[] | null) ?? [];
-    const dietaryText = dietaryTags.length ? ` Dietary labels: ${dietaryTags.join(", ")}.` : "";
+    const list = available
+      .map((product) => {
+        const taste = productTasteLine(product);
+        return `• *${product.name}* — ${productPriceLine(product)}${taste ? `. ${taste}` : ""}`;
+      })
+      .join("\n");
     return {
-      reply: `${mentionedProduct.name} is available!${descriptionText} ${formatPrice(mentionedProduct)}.${leadText}${mentionedProduct.isEgglessAvailable ? " Eggless version available." : ""}${dietaryText}\n\nWould you like to add it to your order?`,
+      reply: `Here's what is on ${baker.businessName}'s menu (flavours are whatever the baker wrote for each cake — I don't invent extra ones):\n\n${list}\n\nWhich cake would you like?`,
       action: null,
       cartItemId: null,
       escalated: false,
-      memoryPatch: { lastSuggestedProduct: mentionedProduct.name },
     };
   }
 
   if (
-    lowerMsg.includes("price") ||
+    /(custom (cake|order|design)|theme cake|photo cake|logo cake|sculpted cake|3d cake)/.test(lowerMsg)
+    && !mentionedProduct
+  ) {
+    return {
+      reply: `I can help ${baker.businessName} prepare a custom-order request. Please share the occasion/design, required date and time, number of servings, flavour, eggless/dietary needs, and delivery or pickup area. The baker will confirm the final price and availability.`,
+      action: "escalate",
+      cartItemId: null,
+      escalated: true,
+    };
+  }
+
+  // Handle a named product before a generic "price" or "menu" request. This
+  // prevents a customer asking "what is the price of Chocolate Cake?" from
+  // receiving an unhelpful full catalogue instead of the exact product facts.
+  if (mentionedProduct) {
+    if (!mentionedProduct.isAvailable) {
+      const alternatives = products.filter(
+        (product) => product.isAvailable && product.category === mentionedProduct.category,
+      );
+      const alternativeText = alternatives.length
+        ? ` Available alternatives: ${alternatives.map((product) => product.name).join(", ")}.`
+        : " Please ask the baker when it will be available again.";
+      return {
+        reply: `${mentionedProduct.name} is currently unavailable.${alternativeText}`,
+        action: null,
+        cartItemId: null,
+        escalated: false,
+      };
+    }
+
+    const spokenArea = findSpokenArea(message, deliveryAreas)
+      ?? (typeof buyerPrefs.preferredArea === "string" ? buyerPrefs.preferredArea : null);
+    const wantsCheckout = hasOrderIntent(lowerMsg)
+      || hasBookingConfirmIntent(lowerMsg)
+      || isCheckoutFollowUp(lastAssistantText);
+    if (wantsCheckout) {
+      const sizes = (mentionedProduct.sizes as Array<{ label: string; pricePkr: number }> | null) ?? [];
+      const messageVariant = matchProductVariant(message, sizes);
+      const storedVariantLabel = typeof buyerPrefs.variantLabel === "string" ? buyerPrefs.variantLabel : undefined;
+      const storedVariant = sizes.find((size) => size.label === storedVariantLabel);
+      // No ambiguity with exactly one size — resolve it without asking.
+      const resolvedVariant = messageVariant ?? storedVariant ?? (sizes.length === 1 ? sizes[0] : undefined);
+      if (resolvedVariant) buyerPrefs.variantLabel = resolvedVariant.label;
+
+      const slots = slotsFromPreferences(
+        {
+          ...buyerPrefs,
+          lastItem: mentionedProduct.name,
+          preferredArea: spokenArea ?? buyerPrefs.preferredArea,
+          variantLabel: resolvedVariant?.label,
+        },
+        mentionedProduct.name,
+      );
+      const missing = missingCheckoutSlot(slots, sizes.length > 1);
+      if (missing) {
+        return {
+          reply: nextCheckoutQuestion(missing, baker.businessName, deliveryAreas, sizes),
+          action: null,
+          cartItemId: null,
+          escalated: false,
+        };
+      }
+      if (isCheckoutRecap(lastAssistantText) && hasBookingConfirmIntent(lowerMsg)) {
+        return {
+          reply: `Sending this to ${baker.businessName} now.\n${createOrderCommandBlock({
+            slots,
+            productName: mentionedProduct.name,
+            leadTimeDays: mentionedProduct.leadTimeDays,
+          })}`,
+          action: "create_order",
+          cartItemId: null,
+          escalated: false,
+        };
+      }
+      const resolvedPriceLine = resolvedVariant
+        ? `${resolvedVariant.label} — PKR ${resolvedVariant.pricePkr.toLocaleString()}`
+        : productPriceLine(mentionedProduct);
+      return {
+        reply: checkoutRecap({
+          bakerName: baker.businessName,
+          productName: mentionedProduct.name,
+          priceLine: resolvedPriceLine,
+          slots,
+          leadTimeDays: mentionedProduct.leadTimeDays,
+        }),
+        action: null,
+        cartItemId: null,
+        escalated: false,
+      };
+    }
+
+    const leadTime = mentionedProduct.leadTimeDays > 0
+      ? ` Preparation time: ${mentionedProduct.leadTimeDays} day${mentionedProduct.leadTimeDays === 1 ? "" : "s"}.`
+      : "";
+    const dietaryTags = (mentionedProduct.dietaryTags as string[] | null) ?? [];
+    const dietary = dietaryTags.length ? ` Dietary labels: ${dietaryTags.join(", ")}.` : "";
+    const eggless = mentionedProduct.isEgglessAvailable ? " An eggless version is available." : "";
+    const taste = productTasteLine(mentionedProduct);
+    return {
+      reply: `${mentionedProduct.name} is available. ${productPriceLine(mentionedProduct)}.${taste ? ` ${taste}.` : ""}${leadTime}${eggless}${dietary} Tell me your area or pickup to start the order.`,
+      action: null,
+      cartItemId: null,
+      escalated: false,
+    };
+  }
+
+  const spokenArea = findSpokenArea(message, deliveryAreas)
+    ?? (typeof buyerPrefs.preferredArea === "string" ? buyerPrefs.preferredArea : null);
+  const city = spokenCity(message);
+  const asksDelivery = lowerMsg.includes("deliver") || lowerMsg.includes("area") || lowerMsg.includes("location");
+  if (
+    (lowerMsg.includes("price") && !asksDelivery) ||
     lowerMsg.includes("menu") ||
     lowerMsg.includes("what do you have") ||
-    lowerMsg.includes("available options") ||
-    lowerMsg.includes("options to order") ||
-    lowerMsg.includes("what cakes") ||
-    lowerMsg.includes("eid") ||
     lowerMsg.includes("list")
   ) {
     let available = products.filter((p) => p.isAvailable);
-    if (lowerMsg.includes("cake")) {
-      available = available.filter((p) => p.category.toLowerCase().includes("cake"));
-    }
-    if (lowerMsg.includes("eid")) {
-      const eidMatches = available.filter((p) =>
-        ((p.occasionTags ?? []) as string[]).some((tag) => tag.toLowerCase().includes("eid")) ||
-        p.name.toLowerCase().includes("eid") ||
-        Boolean(p.description?.toLowerCase().includes("eid")),
-      );
-      if (eidMatches.length) available = eidMatches;
-    }
     if (buyerPrefs.eggless) available = available.filter((p) => p.isEgglessAvailable);
     const favorites = Array.isArray(buyerPrefs.favoriteProducts)
       ? new Set(buyerPrefs.favoriteProducts as string[])
@@ -678,18 +573,11 @@ export async function generateAgentReply(
       : favorites.size > 0
         ? "\n\n(Your past favorites are shown first.)"
       : "";
-    const intro = lowerMsg.includes("eid")
-      ? `For Eid, these are the best listed options from ${baker.businessName}:`
-      : `Here are the available options from ${baker.businessName}:`;
     return {
-      reply: `${intro}\n\n${list}${personalNote}\n\nTo order, reply with the item name, size, and delivery area. Example: "Classic Black Forest Cake, 1 Kg, Gulberg."`,
+      reply: `Here's ${baker.businessName}'s menu:\n\n${list}${personalNote}\n\nWhat would you like to order?`,
       action: null,
       cartItemId: null,
       escalated: false,
-      memoryPatch: { 
-        lastSuggestedProduct: available[0]?.name,
-        lastShownProducts: available.slice(0, 8).map((p) => p.name) 
-      },
     };
   }
 
@@ -714,25 +602,24 @@ export async function generateAgentReply(
 
   if (asksDelivery || city) {
     const areas = (baker.deliveryAreas ?? []).join(", ");
-    const status = deliveryAreaStatus(mentionedArea, baker.deliveryAreas ?? []);
-    if (status === "available") {
+    const agentConf = (baker.agentConfig ?? {}) as { deliveryPricing?: unknown; deliveryZones?: unknown; allowDelivery?: unknown };
+    if (agentConf.allowDelivery === false) {
       return {
-        reply: `Yes, ${baker.businessName} delivers to ${mentionedArea}.\n\nIf you want to order, send the item name and size. Example: "Red Velvet Cupcakes, box of 12."`,
-        action: "delivery_area_available",
+        reply: `${baker.businessName} is currently offering pickup only. Please ask the baker to confirm whether delivery can be arranged for your order.`,
+        action: null,
         cartItemId: null,
         escalated: false,
-        memoryPatch: { draftOrder: { ...currentDraft, area: mentionedArea, fulfillmentType: "delivery" } },
       };
     }
-    if (status === "unavailable") {
-      return {
-        reply: `${baker.businessName} does not currently list delivery to ${mentionedArea}.\n\nAvailable delivery areas: ${areas}. Pickup is also available. Would you like pickup, or should I flag this for Sana to confirm?`,
-        action: "delivery_area_unavailable",
-        cartItemId: null,
-        escalated: false,
-        memoryPatch: { draftOrder: { ...currentDraft, area: mentionedArea, fulfillmentType: "delivery" } },
-      };
-    }
+    const deliveryPricing = typeof agentConf.deliveryPricing === "string" ? agentConf.deliveryPricing.trim() : "";
+    const deliveryZones = normalizeDeliveryZones(agentConf.deliveryZones);
+    // Prefer the area in this message. Memory is only a fallback, so a buyer
+    // changing from DHA to Gulberg never receives an outdated delivery quote.
+    const matchedZone = findDeliveryZone(deliveryZones, message)
+      ?? findDeliveryZone(deliveryZones, String(buyerPrefs.preferredArea ?? ""));
+    const zonePricing = matchedZone
+      ? ` Delivery to ${matchedZone.name} is PKR ${matchedZone.feePkr.toLocaleString()}${matchedZone.minimumOrderPkr ? ` (minimum order PKR ${matchedZone.minimumOrderPkr.toLocaleString()})` : ""}.`
+      : deliveryZones.length ? ` Delivery zones and charges: ${deliveryZoneSummary(deliveryZones)}.` : "";
     const personalNote =
       buyerPrefs.preferredArea &&
       areas.toLowerCase().includes((buyerPrefs.preferredArea as string).toLowerCase())
@@ -763,42 +650,33 @@ export async function generateAgentReply(
     lowerMsg.includes("cash") ||
     lowerMsg.includes("advance")
   ) {
-    const agentConf = (baker.agentConfig ?? {}) as { paymentMode?: string };
-    const mode = agentConf.paymentMode;
-    const policy = mode === "full_advance"
-      ? "Full advance is required before your order is confirmed."
-      : mode === "partial_advance"
-        ? `Partial advance (${baker.advancePercentage}%) on orders from PKR ${baker.advanceThresholdPkr.toLocaleString()}. Balance on delivery.`
-        : baker.codPolicy ?? "Cash on delivery (COD) only. Full payment required at the time of delivery.";
-    return { reply: `Payment policy: ${policy}`, action: null, cartItemId: null, escalated: false };
+    return { reply: `Payment policy: ${paymentPolicy}`, action: null, cartItemId: null, escalated: false };
   }
 
-  if (lowerMsg.includes("order") || lowerMsg.includes("want") || lowerMsg.includes("buy")) {
-    const draftProduct = currentDraft.productName
-      ? products.find((product) => product.name === currentDraft.productName) ?? null
-      : null;
-    const product = mentionedProduct ?? draftProduct;
-    const nextDraft: DraftOrder = {
-      ...currentDraft,
-      productName: product?.name ?? currentDraft.productName,
-      area: mentionedArea ?? currentDraft.area,
-      fulfillmentType: lowerMsg.includes("pickup") ? "pickup" : mentionedArea ? "delivery" : currentDraft.fulfillmentType,
-    };
-    if (product || currentDraft.productName) return buildOrderPrompt(baker, product, nextDraft);
+  if (hasOrderIntent(lowerMsg) || hasBookingConfirmIntent(lowerMsg)) {
+    const available = products.filter((product) => product.isAvailable);
+    const names = available.map((product) => product.name).join(", ");
+    if (spokenArea && !focusProduct) {
+      return {
+        reply: `${spokenArea} is in ${baker.businessName}'s delivery areas. Which cake should I put down — ${names || "tell me the item from the menu"}?`,
+        action: null,
+        cartItemId: null,
+        escalated: false,
+      };
+    }
+    const favourites = buyerPrefs.favoriteProducts as string[] | undefined;
+    const suggestion = favourites?.length
+      ? ` Based on your past orders, you might want to try ${favourites[0]} again.`
+      : "";
     return {
-      reply: `Sure, I can help you place an order with ${baker.businessName}.\n\nPlease choose from the menu first. You can ask for:\n1. Full menu\n2. Eid options\n3. Birthday recommendation\n4. Eggless options\n\nThen send the item name, size, and area.`,
+      reply: `Which cake would you like from ${baker.businessName}? ${names ? `On the menu: ${names}.` : ""}${suggestion} Then tell me delivery area or pickup.`,
       action: null,
       cartItemId: null,
       escalated: false,
     };
   }
 
-  if (
-    /\bhello\b/i.test(lowerMsg) ||
-    /\bhi\b/i.test(lowerMsg) ||
-    /\bsalam\b/i.test(lowerMsg) ||
-    /\bassalam\b/i.test(lowerMsg)
-  ) {
+  if (hasGreetingIntent(lowerMsg) && !greetingShouldYieldToTask(message, deliveryAreas)) {
     const greeting = agentConf.customGreeting ?? `Assalam-o-Alaikum! Welcome to ${baker.businessName}.`;
     let personalNote = "";
     if (memory) {
@@ -835,267 +713,9 @@ export async function generateAgentReply(
     };
   }
 
-  for (const product of products) {
-    if (lowerMsg.includes(product.name.toLowerCase())) {
-      if (!product.isAvailable) {
-        const alternatives = products.filter(
-          (p) => p.isAvailable && p.category === product.category,
-        );
-        const altText =
-          alternatives.length > 0
-            ? ` You might also like: ${alternatives.map((p) => p.name).join(", ")}.`
-            : "";
-        return {
-          reply: `${product.name} is currently sold out.${altText}`,
-          action: null,
-          cartItemId: null,
-          escalated: false,
-        };
-      }
-      const sizes = (product.sizes as Array<{ label: string; pricePkr: number }>) ?? [];
-      const priceStr =
-        sizes.length > 0
-          ? `Sizes: ${sizes.map((s) => `${s.label} PKR ${s.pricePkr.toLocaleString()}`).join(", ")}`
-          : `PKR ${product.basePricePkr.toLocaleString()}`;
-      const leadText =
-        product.leadTimeDays > 0
-          ? ` Ready in ${product.leadTimeDays} day${product.leadTimeDays > 1 ? "s" : ""}.`
-          : "";
-      const descriptionText = product.description ? ` ${product.description}` : "";
-      const dietaryTags = (product.dietaryTags as string[] | null) ?? [];
-      const dietaryText = dietaryTags.length ? ` Dietary labels: ${dietaryTags.join(", ")}.` : "";
-      return {
-        reply: `${product.name} is available!${descriptionText} ${priceStr}.${leadText}${product.isEgglessAvailable ? " Eggless version available." : ""}${dietaryText}\n\nWould you like to add it to your order?`,
-        action: null,
-        cartItemId: null,
-        escalated: false,
-      };
-    }
-  }
-
-  // Handle area-only messages (e.g., "I am in Gulberg") to store area without requiring product yet
-  if (mentionedArea && !currentDraft.productName && !mentionedProduct) {
-    const status = deliveryAreaStatus(mentionedArea, baker.deliveryAreas ?? []);
-    if (status === "available") {
-      return {
-        reply: `Great! ${baker.businessName} delivers to ${mentionedArea}. Now, which product would you like to order? You can:\n1. Ask for menu\n2. Request a recommendation\n3. Send the product name directly`,
-        action: "delivery_area_noted",
-        cartItemId: null,
-        escalated: false,
-        memoryPatch: { draftOrder: { ...currentDraft, area: mentionedArea, fulfillmentType: "delivery" } },
-      };
-    } else if (status === "unavailable") {
-      const areas = (baker.deliveryAreas ?? []).join(", ");
-      return {
-        reply: `${baker.businessName} doesn't currently deliver to ${mentionedArea}. Available areas: ${areas}. Would you like pickup instead, or is there another area we serve?`,
-        action: "delivery_area_unavailable",
-        cartItemId: null,
-        escalated: false,
-      };
-    }
-  }
-
-  // RAG fallback — indexed menu/policy chunks when rules miss
-  if (lowerMsg.includes("pickup")) {
-    const draftProduct = currentDraft.productName
-      ? products.find((product) => product.name === currentDraft.productName) ?? null
-      : null;
-    return buildOrderPrompt(baker, draftProduct, { ...currentDraft, fulfillmentType: "pickup" });
-  }
-
-  if (mentionedArea && currentDraft.productName) {
-    const draftProduct = products.find((product) => product.name === currentDraft.productName) ?? null;
-    return buildOrderPrompt(baker, draftProduct, { ...currentDraft, area: mentionedArea, fulfillmentType: "delivery" });
-  }
-
-  if (currentDraft.productName) {
-    const draftProduct = products.find((product) => product.name === currentDraft.productName) ?? null;
-    const size = draftProduct ? extractRequestedSize(message, draftProduct) : undefined;
-    if (size || hasAny(lowerMsg, ["yes", "confirm", "same", "this", "that", "it", "chahiye"])) {
-      return buildOrderPrompt(baker, draftProduct, { ...currentDraft, sizeLabel: size ?? currentDraft.sizeLabel });
-    }
-  }
-
-  // If no draft product but there's a lastSuggestedProduct, try to use it for short replies
-  if (!currentDraft.productName && typeof buyerPrefs.lastSuggestedProduct === "string") {
-    const suggestedProduct = products.find((p) => p.name === buyerPrefs.lastSuggestedProduct) ?? null;
-    if (suggestedProduct) {
-      if (hasAny(lowerMsg, ["yes", "confirm", "same", "this", "that", "it", "chahiye"])) {
-        const nextDraft: DraftOrder = {
-          ...currentDraft,
-          productName: suggestedProduct.name,
-          area: mentionedArea ?? currentDraft.area,
-          fulfillmentType: lowerMsg.includes("pickup") ? "pickup" : mentionedArea ? "delivery" : currentDraft.fulfillmentType,
-        };
-        return buildOrderPrompt(baker, suggestedProduct, nextDraft);
-      }
-      // Also check if user gave a size or area for the suggested product
-      const size = extractRequestedSize(message, suggestedProduct);
-      if (size || mentionedArea) {
-        const nextDraft: DraftOrder = {
-          productName: suggestedProduct.name,
-          sizeLabel: size ?? currentDraft.sizeLabel,
-          area: mentionedArea ?? currentDraft.area,
-          fulfillmentType: lowerMsg.includes("pickup") ? "pickup" : mentionedArea ? "delivery" : currentDraft.fulfillmentType,
-        };
-        return buildOrderPrompt(baker, suggestedProduct, nextDraft);
-      }
-    }
-  }
-
-  // Handle price range and bulk quantity queries
-  if (/(under|below|less than|cheaper|budget|expensive|costly|price range)/.test(lowerMsg)) {
-    const priceMatch = lowerMsg.match(/(\d+)\s*(?:rs|pkr|rupee|k)?/);
-    const targetPrice = priceMatch ? parseInt(priceMatch[1]) * (lowerMsg.includes("k") ? 1000 : 1) : null;
-    
-    let filtered = products.filter((p) => p.isAvailable);
-    if (targetPrice && lowerMsg.includes("under")) {
-      filtered = filtered.filter((p) => p.basePricePkr <= targetPrice);
-    } else if (targetPrice && (lowerMsg.includes("expensive") || lowerMsg.includes("costly"))) {
-      filtered = filtered.filter((p) => p.basePricePkr >= targetPrice);
-    } else if (targetPrice && lowerMsg.includes("budget")) {
-      filtered = filtered.sort((a, b) => a.basePricePkr - b.basePricePkr).slice(0, 3);
-    }
-    
-    if (filtered.length > 0) {
-      const list = filtered
-        .slice(0, 5)
-        .map((p) => `• ${p.name}: PKR ${p.basePricePkr.toLocaleString()}`)
-        .join("\n");
-      return {
-        reply: `Here are options in your price range:\n\n${list}\n\nWould you like to order any of these?`,
-        action: null,
-        cartItemId: null,
-        escalated: false,
-        memoryPatch: { lastShownProducts: filtered.slice(0, 5).map((p) => p.name) },
-      };
-    }
-  }
-
-  // Handle quantity requests
-  if (/(quantity|how many|bulk|boxes?|dozen|kg|kg order)/.test(lowerMsg)) {
-    const qtyMatch = lowerMsg.match(/(\d+)\s*(?:box|dozen|kg|order)?/);
-    if (currentDraft.productName || mentionedProduct || (buyerPrefs.lastSuggestedProduct && typeof buyerPrefs.lastSuggestedProduct === "string")) {
-      const product = mentionedProduct ?? currentDraft.productName ? products.find((p) => p.name === currentDraft.productName) : products.find((p) => p.name === (buyerPrefs.lastSuggestedProduct as string));
-      if (product) {
-        const qty = qtyMatch ? qtyMatch[1] : undefined;
-        return {
-          reply: qty
-            ? `Got it — ${qty} order(s) of ${product.name}. How would you like to receive this? Delivery to an area, or pickup?`
-            : `${product.name} is available in multiple quantities. How many would you like?`,
-          action: null,
-          cartItemId: null,
-          escalated: false,
-        };
-      }
-    }
-  }
-
-  // Handle custom design/text requests
-  if (/(custom|write on|text on|message on|personali|engrav|decoration)/.test(lowerMsg)) {
-    const product = currentDraft.productName ? products.find((p) => p.name === currentDraft.productName) : null;
-    return {
-      reply: product
-        ? `Yes! ${baker.businessName} can add custom text or designs on ${product.name}. Please share the exact text or design details, and we'll confirm if it's feasible and any additional cost.`
-        : `Yes, ${baker.businessName} offers custom text and designs on cakes and desserts. Tell me which product you're interested in, and what you'd like customized.`,
-      action: "custom_request",
-      cartItemId: null,
-      escalated: false,
-    };
-  }
-
-  // Handle comparison requests
-  if (/(difference|compare|vs|versus|rather|instead of|like.*but)/.test(lowerMsg)) {
-    const productNames = Array.isArray(buyerPrefs.lastShownProducts) ? (buyerPrefs.lastShownProducts as string[]) : [];
-    const shownProducts = productNames.map((name) => products.find((p) => p.name === name)).filter(Boolean) as ProductRow[];
-    if (shownProducts.length >= 2) {
-      const p1 = shownProducts[0];
-      const p2 = shownProducts[1];
-      return {
-        reply: `
-${p1?.name}:
-- ${p1?.description}
-- Price: PKR ${p1?.basePricePkr.toLocaleString()}
-- Lead time: ${p1?.leadTimeDays} day(s)
-
-${p2?.name}:
-- ${p2?.description}
-- Price: PKR ${p2?.basePricePkr.toLocaleString()}
-- Lead time: ${p2?.leadTimeDays} day(s)
-
-Which one appeals more to you?`,
-        action: null,
-        cartItemId: null,
-        escalated: false,
-      };
-    }
-  }
-
-  // Handle feedback and compliments
-  if (/(great|love|amazing|excellent|best|delicious|awesome|perfect|thanks|thank you)/.test(lowerMsg) && buyerPrefs.favoriteProducts) {
-    const favs = Array.isArray(buyerPrefs.favoriteProducts) ? (buyerPrefs.favoriteProducts as string[]) : [];
-    if (favs.length > 0) {
-      const product = products.find((p) => p.name === favs[0]);
-      return {
-        reply: `Thank you so much! We're glad you enjoyed it! Your favorite seems to be ${product?.name}. Want to order it again?`,
-        action: null,
-        cartItemId: null,
-        escalated: false,
-        memoryPatch: { lastSuggestedProduct: product?.name },
-      };
-    }
-    return {
-      reply: `Thank you for the kind words! What can I help you order today?`,
-      action: null,
-      cartItemId: null,
-      escalated: false,
-    };
-  }
-
-  // Handle "same as last time" / repeat order requests
-  if (buyerId && (/(same|last time|again|repeat|previous)/.test(lowerMsg) || lowerMsg === "yes" && currentDraft.productName)) {
-    const [lastOrder] = await db
-      .select()
-      .from(ordersTable)
-      .where(and(eq(ordersTable.buyerId, buyerId), eq(ordersTable.bakerId, bakerId)))
-      .orderBy(desc(ordersTable.createdAt))
-      .limit(1);
-    
-    if (lastOrder && lastOrder.items && Array.isArray(lastOrder.items) && lastOrder.items.length > 0) {
-      const lastItem = (lastOrder.items as Array<{ productName?: string; sizeLabel?: string }>)[0];
-      const lastProduct = products.find((p) => p.name === lastItem?.productName);
-      if (lastProduct) {
-        const nextDraft: DraftOrder = {
-          productName: lastProduct.name,
-          sizeLabel: lastItem?.sizeLabel ?? currentDraft.sizeLabel,
-          area: currentDraft.area ?? (buyerPrefs.preferredArea as string | undefined),
-          fulfillmentType: currentDraft.fulfillmentType ?? "delivery",
-        };
-        return buildOrderPrompt(baker, lastProduct, nextDraft);
-      }
-    }
-  }
-
-  // Handle delivery speed/timing questions
-  if (/(fast|quickly|asap|urgent|today|same.?day|how long|how soon|when can|ready by)/.test(lowerMsg)) {
-    const product = currentDraft.productName ? products.find((p) => p.name === currentDraft.productName) : null;
-    const leadDays = product?.leadTimeDays ?? 2;
-    if (leadDays > 1) {
-      return {
-        reply: `${product?.name ?? "Our items"} typically takes ${leadDays} day(s) to prepare. For urgent orders, please contact ${baker.businessName} directly to check availability.`,
-        action: null,
-        cartItemId: null,
-        escalated: false,
-      };
-    }
-    return {
-      reply: `Good news! ${product?.name ?? "Most items"} can be ready ${leadDays === 0 ? "today" : "tomorrow"}. When do you need it?`,
-      action: null,
-      cartItemId: null,
-      escalated: false,
-    };
-  }
-
+  // Rules cover ~80% of bakery chat. The remaining messy turns go through a
+  // catalog-grounded master prompt (with RAG notes + recent thread), matching
+  // 2026 WhatsApp commerce agents: short, slot-fill, never invent prices.
   const ragChunks = await retrieveKnowledge(bakerId, message, 3, 0.1);
   const ragContext = formatRetrievedContext(ragChunks);
   const promptProducts = toPromptProducts(products);
@@ -1541,22 +1161,30 @@ export async function processChatMessage(input: ProcessChatInput): Promise<Proce
   }
 
   if (buyerId) {
-    const extractedPrefs = extractPreferences(
+    const [bakerRow] = await db
+      .select({ deliveryAreas: bakersTable.deliveryAreas })
+      .from(bakersTable)
+      .where(eq(bakersTable.id, bakerId))
+      .limit(1);
+    const updatedPrefs = extractPreferences(
       message,
       {
         ...((memory?.preferences ?? {}) as Record<string, unknown>),
         ...historyPreferences,
       },
+      bakerRow?.deliveryAreas ?? [],
+      catalogNames.map((row) => row.name),
     );
-    const memoryPatch = agentReply.memoryPatch ?? {};
-    const updatedPrefs: ConversationPreferences = {
-      ...extractedPrefs,
-      ...memoryPatch,
-      draftOrder: {
-        ...((extractedPrefs.draftOrder ?? {}) as Record<string, unknown>),
-        ...((memoryPatch.draftOrder ?? {}) as Record<string, unknown>),
-      } as DraftOrder,
-    };
+    // extractPreferences only recognises explicit phrasing ("my name is X").
+    // A bare reply to the bot's own checkout question ("Alisha", "pickup",
+    // "tomorrow") is captured by applyFollowUpAnswer for that turn's slots
+    // but was never persisted here, so the name/pickup/date silently reset
+    // on the very next turn. Re-apply the same follow-up parsing so it saves.
+    const lastAssistantTextForPersist = typeof historyPreferences.lastAssistantText === "string"
+      ? historyPreferences.lastAssistantText
+      : "";
+    Object.assign(updatedPrefs, applyFollowUpAnswer(message, lastAssistantTextForPersist, updatedPrefs));
+    delete updatedPrefs.lastAssistantText;
     const newCount = (memory?.messageCount ?? 0) + 2;
     const newSummary = buildMemorySummary({
       previousSummary: memory?.summary,
