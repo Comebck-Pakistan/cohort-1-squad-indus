@@ -16,33 +16,40 @@ import { seedBakerDemoData, syncBakerStats } from "./lib/seed-baker-demo.js";
 import { seedFullFeaturePack } from "./lib/seed-feature-packs.js";
 import { reindexBakerKnowledge } from "./lib/rag/indexer.js";
 import { hashPassword } from "./lib/auth.js";
+import { DEMO_BAKER_PROFILES, DEMO_PASSWORDS, DEMO_SLUGS, type DemoSlug } from "./lib/demo-bakers.js";
 import path from "node:path";
 
-const DEMO_PASSWORDS: Record<string, string> = {
-  "sana-sweet-studio": "SanaSweet2026!",
-  "fatima-cakery": "FatimaCake2026!",
-  "amna-bakes": "AmnaBakes2026!",
-};
+async function ensureDemoBaker(slug: DemoSlug) {
+  const [existing] = await db.select().from(bakersTable).where(eq(bakersTable.slug, slug)).limit(1);
+  if (existing) return existing;
 
-const DEMO_SLUGS = ["sana-sweet-studio", "fatima-cakery", "amna-bakes"] as const;
-
-const PHONE_BASE: Record<string, string> = {
-  "sana-sweet-studio": "+92300123",
-  "fatima-cakery": "+92321876",
-  "amna-bakes": "+92311555",
-};
-
-const AREAS: Record<string, string[]> = {
-  "sana-sweet-studio": ["Gulberg", "Model Town", "DHA Phase 1", "Johar Town"],
-  "fatima-cakery": ["Clifton", "Defence", "Bahadurabad", "Gulshan-e-Iqbal"],
-  "amna-bakes": ["F-7", "F-8", "G-9", "Blue Area"],
-};
-
-const CHANNELS: Record<string, { wa: boolean; ig: boolean }> = {
-  "sana-sweet-studio": { wa: true, ig: true },
-  "fatima-cakery": { wa: true, ig: false },
-  "amna-bakes": { wa: false, ig: false },
-};
+  const profile = DEMO_BAKER_PROFILES[slug];
+  const [created] = await db
+    .insert(bakersTable)
+    .values({
+      businessName: profile.businessName,
+      ownerName: profile.ownerName,
+      tagline: profile.tagline,
+      bio: profile.bio,
+      city: profile.city,
+      area: profile.area,
+      whatsappNumber: profile.whatsappNumber,
+      email: profile.email,
+      passwordHash: hashPassword(DEMO_PASSWORDS[slug]),
+      deliveryAreas: profile.deliveryAreas,
+      agentActive: profile.agentActive,
+      whatsappAgentEnabled: profile.whatsappAgentEnabled,
+      instagramAgentEnabled: profile.instagramAgentEnabled,
+      subscriptionPlan: profile.subscriptionPlan,
+      trialEndsAt: profile.trialDays ? new Date(Date.now() + profile.trialDays * 86_400_000) : null,
+      photoUrl: profile.photoUrl,
+      slug,
+      agentConfig: { customGreeting: profile.greeting },
+    })
+    .returning();
+  console.log(`Created demo baker ${created.businessName} (${slug})`);
+  return created;
+}
 
 export async function enrichPitchData(): Promise<void> {
   for (const slug of DEMO_SLUGS) {
@@ -66,7 +73,7 @@ export async function enrichPitchData(): Promise<void> {
         continue;
       }
 
-      console.log(`Enriching ${baker.businessName} (${count} orders â†’ adding demo pack)`);
+      console.log(`Enriching ${baker.businessName} (${count} orders -> adding demo pack)`);
       await seedBakerDemoData({
         id: baker.id,
         businessName: baker.businessName,
@@ -86,7 +93,7 @@ export async function enrichPitchData(): Promise<void> {
       .where(eq(inventoryItemsTable.bakerId, baker.id));
 
     if (invCount === 0) {
-      console.log(`  Adding feature pack (Khata, notifications, chatsâ€¦) for ${baker.businessName}`);
+      console.log(`  Adding feature pack (Khata, notifications, chats...) for ${baker.businessName}`);
       await seedFullFeaturePack({
         id: baker.id,
         businessName: baker.businessName,
