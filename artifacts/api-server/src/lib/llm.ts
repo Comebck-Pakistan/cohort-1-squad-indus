@@ -52,7 +52,7 @@ export async function callLlm(
   const openaiKey = process.env.OPENAI_API_KEY?.trim();
 
   if (groqKey) {
-    const model = process.env.GROQ_MODEL?.trim() || "llama-3.3-70b-versatile";
+    const model = process.env.GROQ_MODEL?.trim() || "openai/gpt-oss-120b";
     const reply = await callOpenAiCompatibleChat({
       url: "https://api.groq.com/openai/v1/chat/completions",
       apiKey: groqKey,
