@@ -8,6 +8,7 @@ export type CheckoutSlots = {
   neededByDate?: string;
   buyerName?: string;
   buyerWhatsapp?: string;
+  variantLabel?: string;
 };
 
 const CHECKOUT_RECAP_MARK = "Reply yes to send this to the bakery";
@@ -71,6 +72,9 @@ export function slotsFromPreferences(prefs: Record<string, unknown>, fallbackPro
       ? prefs.buyerName.trim()
       : undefined,
     buyerWhatsapp: typeof prefs.buyerWhatsapp === "string" ? prefs.buyerWhatsapp : undefined,
+    variantLabel: typeof prefs.variantLabel === "string" && prefs.variantLabel.trim()
+      ? prefs.variantLabel.trim()
+      : undefined,
   };
 }
 
@@ -99,19 +103,51 @@ export function applyFollowUpAnswer(
   }
 
   if (/\bpickup\b|\bcollect\b/i.test(trimmed)) next.pickup = true;
+
+  if (/which size|what size|size would you like/i.test(lastAssistant)) {
+    next.variantLabel = trimmed;
+  }
+
   return next;
 }
 
-export function missingCheckoutSlot(slots: CheckoutSlots): "cake" | "area" | "name" | "whatsapp" | null {
+/** Best-effort match of a buyer's free text against a product's size labels (e.g. "half kg" → "Half Kg"). */
+export function matchProductVariant(
+  message: string,
+  sizes: Array<{ label: string; pricePkr: number }>,
+): { label: string; pricePkr: number } | undefined {
+  const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const normalizedMessage = normalize(message);
+  if (!normalizedMessage) return undefined;
+  return sizes.find((size) => {
+    const normalizedLabel = normalize(size.label);
+    return normalizedLabel.length > 0 && normalizedMessage.includes(normalizedLabel);
+  });
+}
+
+export function missingCheckoutSlot(
+  slots: CheckoutSlots,
+  hasVariants = false,
+): "cake" | "variant" | "area" | "name" | "whatsapp" | null {
   if (!slots.productName?.trim()) return "cake";
+  if (hasVariants && !slots.variantLabel?.trim()) return "variant";
   if (!slots.pickup && !slots.area?.trim()) return "area";
   if (!slots.buyerName?.trim()) return "name";
   if (!slots.buyerWhatsapp) return "whatsapp";
   return null;
 }
 
-export function nextCheckoutQuestion(missing: ReturnType<typeof missingCheckoutSlot>, bakerName: string, areas: string[]): string {
+export function nextCheckoutQuestion(
+  missing: ReturnType<typeof missingCheckoutSlot>,
+  bakerName: string,
+  areas: string[],
+  sizes: Array<{ label: string; pricePkr: number }> = [],
+): string {
   if (missing === "cake") return `Which cake from ${bakerName} should I send to the baker?`;
+  if (missing === "variant") {
+    const options = sizes.map((size) => `${size.label} (PKR ${size.pricePkr.toLocaleString()})`).join(" or ");
+    return `Which size would you like — ${options}?`;
+  }
   if (missing === "area") {
     const hint = areas.length ? ` We deliver to ${areas.join(", ")}.` : "";
     return `Delivery area or pickup?${hint}`;
@@ -144,7 +180,19 @@ export function createOrderCommandBlock(input: {
   const address = pickup
     ? "Pickup from bakery"
     : (input.slots.area && input.slots.area.length >= 5 ? input.slots.area : `${input.slots.area ?? "Guest"}, delivery`);
-  return `[CREATE_ORDER_START]
-{"buyerName":${JSON.stringify(input.slots.buyerName ?? "Guest")},"buyerWhatsapp":${JSON.stringify(input.slots.buyerWhatsapp ?? "")},"buyerAddress":${JSON.stringify(address)},"buyerArea":${JSON.stringify(pickup ? null : input.slots.area ?? null)},"deliveryDate":${JSON.stringify(date)},"fulfillmentType":${JSON.stringify(pickup ? "pickup" : "delivery")},"items":[{"productName":${JSON.stringify(input.productName)},"quantity":${input.slots.quantity}}]}
-[CREATE_ORDER_END]`;
+  const item: Record<string, unknown> = {
+    productName: input.productName,
+    quantity: input.slots.quantity,
+  };
+  if (input.slots.variantLabel) item.sizeLabel = input.slots.variantLabel;
+  const payload = {
+    buyerName: input.slots.buyerName ?? "Guest",
+    buyerWhatsapp: input.slots.buyerWhatsapp ?? "",
+    buyerAddress: address,
+    buyerArea: pickup ? null : input.slots.area ?? null,
+    deliveryDate: date,
+    fulfillmentType: pickup ? "pickup" : "delivery",
+    items: [item],
+  };
+  return `[CREATE_ORDER_START]\n${JSON.stringify(payload)}\n[CREATE_ORDER_END]`;
 }
