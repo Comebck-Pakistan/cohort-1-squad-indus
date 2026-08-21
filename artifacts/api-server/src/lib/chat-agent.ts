@@ -22,7 +22,7 @@ import { AI_REPLY_CAP_BUYER_REPLY, isAiReplyCapReached } from "./plan-limits.js"
 import { callLlm } from "./llm.js";
 import { answerNeedsHumanConfirmation, isMenuScopedMessage } from "./agent-safety.js";
 import { logOrderActivity } from "./audit.js";
-import { extractPreferences, foldSessionPreferences, buildMemorySummary } from "./buyer-memory.js";
+import { extractPreferences, buildMemorySummary } from "./buyer-memory.js";
 import { normalizePakistanPhone } from "./phone.js";
 import {
   findSpokenArea,
@@ -32,7 +32,6 @@ import {
   hasGreetingIntent,
   hasOrderIntent,
   hasOrderStatusIntent,
-  productsMentionedIn,
   resolveFocusProduct,
   spokenCity,
 } from "./agent-intent.js";
@@ -42,6 +41,7 @@ import {
   createOrderCommandBlock,
   isCheckoutFollowUp,
   isCheckoutRecap,
+  matchProductVariant,
   missingCheckoutSlot,
   nextCheckoutQuestion,
   slotsFromPreferences,
@@ -190,11 +190,16 @@ export async function generateAgentReply(
 
   const products = await db.select().from(productsTable).where(eq(productsTable.bakerId, bakerId));
   const lowerMsg = message.toLowerCase();
+  const lastAssistantTextForScope = typeof historyPreferences.lastAssistantText === "string"
+    ? historyPreferences.lastAssistantText
+    : "";
 
   // This deterministic boundary runs before retrieval, custom replies, and the
   // LLM. It prevents prompt injection and keeps every channel limited to the
-  // baker's menu and transactional support instead of general chat.
-  if (!isMenuScopedMessage(message, products.map((product) => product.name))) {
+  // baker's menu and transactional support instead of general chat. It also
+  // lets through a short reply to the bot's own checkout question (area,
+  // name, WhatsApp number) even though that reply has no bakery keyword.
+  if (!isMenuScopedMessage(message, products.map((product) => product.name), lastAssistantTextForScope)) {
     return menuScopeRefusal(baker.businessName);
   }
 
@@ -456,14 +461,27 @@ export async function generateAgentReply(
       || hasBookingConfirmIntent(lowerMsg)
       || isCheckoutFollowUp(lastAssistantText);
     if (wantsCheckout) {
+      const sizes = (mentionedProduct.sizes as Array<{ label: string; pricePkr: number }> | null) ?? [];
+      const messageVariant = matchProductVariant(message, sizes);
+      const storedVariantLabel = typeof buyerPrefs.variantLabel === "string" ? buyerPrefs.variantLabel : undefined;
+      const storedVariant = sizes.find((size) => size.label === storedVariantLabel);
+      // No ambiguity with exactly one size — resolve it without asking.
+      const resolvedVariant = messageVariant ?? storedVariant ?? (sizes.length === 1 ? sizes[0] : undefined);
+      if (resolvedVariant) buyerPrefs.variantLabel = resolvedVariant.label;
+
       const slots = slotsFromPreferences(
-        { ...buyerPrefs, lastItem: mentionedProduct.name, preferredArea: spokenArea ?? buyerPrefs.preferredArea },
+        {
+          ...buyerPrefs,
+          lastItem: mentionedProduct.name,
+          preferredArea: spokenArea ?? buyerPrefs.preferredArea,
+          variantLabel: resolvedVariant?.label,
+        },
         mentionedProduct.name,
       );
-      const missing = missingCheckoutSlot(slots);
+      const missing = missingCheckoutSlot(slots, sizes.length > 1);
       if (missing) {
         return {
-          reply: nextCheckoutQuestion(missing, baker.businessName, deliveryAreas),
+          reply: nextCheckoutQuestion(missing, baker.businessName, deliveryAreas, sizes),
           action: null,
           cartItemId: null,
           escalated: false,
@@ -481,11 +499,14 @@ export async function generateAgentReply(
           escalated: false,
         };
       }
+      const resolvedPriceLine = resolvedVariant
+        ? `${resolvedVariant.label} — PKR ${resolvedVariant.pricePkr.toLocaleString()}`
+        : productPriceLine(mentionedProduct);
       return {
         reply: checkoutRecap({
           bakerName: baker.businessName,
           productName: mentionedProduct.name,
-          priceLine: productPriceLine(mentionedProduct),
+          priceLine: resolvedPriceLine,
           slots,
           leadTimeDays: mentionedProduct.leadTimeDays,
         }),
@@ -856,40 +877,43 @@ export async function processChatMessage(input: ProcessChatInput): Promise<Proce
     .from(bakersTable)
     .where(eq(bakersTable.id, bakerId))
     .limit(1);
-  const sessionTurns = await db
-    .select({ content: chatMessagesTable.content })
-    .from(chatMessagesTable)
-    .where(and(
-      eq(chatMessagesTable.bakerId, bakerId),
-      eq(chatMessagesTable.sessionId, sid),
-      eq(chatMessagesTable.role, "user"),
-    ))
-    .orderBy(asc(chatMessagesTable.id))
-    .limit(30);
   const catalogNames = await db
     .select({ name: productsTable.name })
     .from(productsTable)
     .where(eq(productsTable.bakerId, bakerId));
-  historyPreferences = foldSessionPreferences(
-    sessionTurns.map((turn) => turn.content),
-    historyPreferences,
-    bakerForMemory?.deliveryAreas ?? [],
-    catalogNames.map((row) => row.name),
-  );
-  const assistantTurns = await db
-    .select({ content: chatMessagesTable.content })
+  // Replay the whole session (user + assistant turns, in order) instead of
+  // folding user text alone. A bare reply to the bot's own question
+  // ("Alisha", "Gulberg", "pickup") only means "name" / "area" / fulfilment
+  // in light of what was just asked — extractPreferences' standalone phrasing
+  // rules ("my name is X") can't see that, only applyFollowUpAnswer can. Web
+  // chat has no buyerId (anonymous), so this replay is the only place that
+  // state survives between turns; getting it wrong stalls checkout forever.
+  const allTurns = await db
+    .select({ role: chatMessagesTable.role, content: chatMessagesTable.content })
     .from(chatMessagesTable)
     .where(and(
       eq(chatMessagesTable.bakerId, bakerId),
       eq(chatMessagesTable.sessionId, sid),
-      eq(chatMessagesTable.role, "assistant"),
     ))
-    .orderBy(desc(chatMessagesTable.id))
-    .limit(8);
-  const lastSingleProductReply = assistantTurns.find(
-    (turn) => productsMentionedIn(turn.content, catalogNames).length === 1,
-  );
-  historyPreferences.lastAssistantText = lastSingleProductReply?.content ?? assistantTurns[0]?.content ?? "";
+    .orderBy(asc(chatMessagesTable.id))
+    .limit(60);
+  let replayedPrefs: Record<string, unknown> = { ...historyPreferences };
+  let precedingAssistantText = "";
+  for (const turn of allTurns) {
+    if (turn.role === "user") {
+      replayedPrefs = extractPreferences(
+        turn.content,
+        replayedPrefs,
+        bakerForMemory?.deliveryAreas ?? [],
+        catalogNames.map((row) => row.name),
+      );
+      Object.assign(replayedPrefs, applyFollowUpAnswer(turn.content, precedingAssistantText, replayedPrefs));
+    } else if (turn.role === "assistant") {
+      precedingAssistantText = turn.content;
+    }
+  }
+  historyPreferences = replayedPrefs;
+  historyPreferences.lastAssistantText = precedingAssistantText;
 
   const recentRows = await db
     .select({ role: chatMessagesTable.role, content: chatMessagesTable.content })
@@ -960,13 +984,19 @@ export async function processChatMessage(input: ProcessChatInput): Promise<Proce
 
         if (p) {
           const qty = parseInt(item.quantity, 10) || 1;
-          const price = p.basePricePkr;
+          // Price is always re-looked-up from the product's own size list — never
+          // trust a price embedded in the agent's reply/command block directly.
+          const sizes = (p.sizes as Array<{ label: string; pricePkr: number }> | null) ?? [];
+          const matchedSize = typeof item.sizeLabel === "string"
+            ? sizes.find((size) => size.label.toLowerCase() === item.sizeLabel.toLowerCase())
+            : undefined;
+          const price = matchedSize?.pricePkr ?? p.basePricePkr;
           lineItems.push({
             productId: p.id,
             productName: p.name,
             quantity: qty,
             unitPricePkr: price,
-            sizeLabel: "Standard",
+            sizeLabel: matchedSize?.label ?? "Standard",
           });
           totalPkr += price * qty;
         }
@@ -1145,6 +1175,15 @@ export async function processChatMessage(input: ProcessChatInput): Promise<Proce
       bakerRow?.deliveryAreas ?? [],
       catalogNames.map((row) => row.name),
     );
+    // extractPreferences only recognises explicit phrasing ("my name is X").
+    // A bare reply to the bot's own checkout question ("Alisha", "pickup",
+    // "tomorrow") is captured by applyFollowUpAnswer for that turn's slots
+    // but was never persisted here, so the name/pickup/date silently reset
+    // on the very next turn. Re-apply the same follow-up parsing so it saves.
+    const lastAssistantTextForPersist = typeof historyPreferences.lastAssistantText === "string"
+      ? historyPreferences.lastAssistantText
+      : "";
+    Object.assign(updatedPrefs, applyFollowUpAnswer(message, lastAssistantTextForPersist, updatedPrefs));
     delete updatedPrefs.lastAssistantText;
     const newCount = (memory?.messageCount ?? 0) + 2;
     const newSummary = buildMemorySummary({
