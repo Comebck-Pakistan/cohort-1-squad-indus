@@ -955,7 +955,7 @@ router.patch("/orders/:orderId/status", requireBakerAuth, async (req, res): Prom
   res.json(formatOrder(order));
 });
 
-// PATCH /orders/:orderId/dispatch â€” stores the delivery window and rider so
+// PATCH /orders/:orderId/dispatch — stores the delivery window and rider so
 // every staff member sees the same operational plan in the live order record.
 router.patch("/orders/:orderId/dispatch", requireBakerAuth, async (req, res): Promise<void> => {
   const orderId = Number.parseInt(String(req.params.orderId), 10);
@@ -998,7 +998,7 @@ router.patch("/orders/:orderId/dispatch", requireBakerAuth, async (req, res): Pr
   res.json(formatOrder(order));
 });
 
-// PATCH /orders/:orderId/refund â€” owner-only financial audit trail. This
+// PATCH /orders/:orderId/refund — owner-only financial audit trail. This
 // records a refund; it does not claim to move money through a payment gateway.
 router.patch("/orders/:orderId/refund", requireBakerAuth, requireBakerOwner, async (req, res): Promise<void> => {
   const orderId = Number.parseInt(String(req.params.orderId), 10);
