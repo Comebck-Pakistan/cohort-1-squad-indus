@@ -34,15 +34,6 @@ export function applyAgentLanguage(reply: string, language: AgentLanguage, busin
     return reply.includes("—") ? reply : `${reply}${footer}`;
   }
 
-  if (language === "roman_urdu") {
-    for (const { match, line } of ROMAN_URDU_FOOTERS) {
-      if (match.test(reply)) {
-        return `${reply}\n\n${line}`;
-      }
-    }
-    return `${reply}\n\n${businessName} ke menu aur order ke liye yahan likhein — main foran jawab doonga/doongi.`;
-  }
-
   for (const { match, line } of ROMAN_URDU_FOOTERS) {
     if (match.test(reply)) {
       return `${reply}\n\n${line}`;
