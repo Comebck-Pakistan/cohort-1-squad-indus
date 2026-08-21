@@ -507,7 +507,8 @@ SET agent_config = COALESCE(agent_config, '{}'::jsonb) || jsonb_build_object(
   'customGreeting', 'Assalam-o-Alaikum! Welcome to Sana''s Sweet Studio. I can help with the menu, delivery sectors, dietary options, and custom orders.',
   'availabilityHours', 'Mon-Sat, 10am-8pm',
   'dietaryPolicy', 'Labels are recipe-based. Our kitchen also handles eggs, dairy, gluten, and nuts, so please confirm severe allergies before ordering.',
-  'activeOffers', '10% off cupcakes with code SWEET10 until 31 July. Free Gulberg delivery on orders over PKR 3,500.',
+  'activeOffers', 'Celebration offer: 10% off cupcakes or dessert boxes when ordered with any 1 Kg cake.',
+  'whatsappPhoneNumberId', COALESCE(NULLIF(current_setting('app.whatsapp_phone_number_id', true), ''), '1368336086355846'),
   'menuAccent', '#7c3aed'
 )
 WHERE slug = 'sana-sweet-studio';

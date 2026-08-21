@@ -21,6 +21,15 @@ export const conversationMemoryTable = sweetTooth.table("conversation_memory", {
     maxOrderValuePkr?: number;
     orderCount?: number;
     lastOrderAt?: string;
+    lastSuggestedProduct?: string;
+    lastShownProducts?: string[];
+    draftOrder?: {
+      productName?: string;
+      sizeLabel?: string;
+      area?: string;
+      fulfillmentType?: "delivery" | "pickup";
+      occasion?: string;
+    };
   }>().default({}),
   messageCount: integer("message_count").notNull().default(0),
   lastActiveAt: timestamp("last_active_at", { withTimezone: true }).notNull().defaultNow(),
