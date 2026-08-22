@@ -23,7 +23,7 @@ export function isCheckoutRecap(text: string): boolean {
 }
 
 export function isCheckoutFollowUp(lastAssistant: string): boolean {
-  return /which area|delivery area or pickup|your (full )?name|what name|whatsapp|needed by|send this to the bakery|start the order/i.test(
+  return /which area|delivery area or pickup|your (full )?name|what name|whatsapp|needed by|send this to the bakery|start the order|which size|what size/i.test(
     lastAssistant,
   );
 }

@@ -24,14 +24,24 @@ export function hasGreetingIntent(message: string): boolean {
 }
 
 export function hasOrderIntent(message: string): boolean {
+  // "want/need to know/see/check" is a question, not a purchase — must not
+  // trip checkout just because it shares a word with real order intent.
+  if (/\b(want|wnat|wanna|need)\s+to\s+(know|see|check|ask|understand|learn)\b/i.test(message)) {
+    return false;
+  }
   return /\b(order|ordr|want|wnat|wanna|need|buy|book|checkout|confirm)\b/i.test(message)
     || /\b(chahiye|mangwa|order kar)\b/i.test(message);
 }
 
 export function hasBookingConfirmIntent(message: string): boolean {
   const trimmed = message.trim();
-  return /^(yes|yeah|yep|ok|okay|haan|han|sure)\b/i.test(trimmed)
-    || /\bbook( it)?\b/i.test(trimmed)
+  if (/^(yes|yeah|yep|ok|okay|haan|han|sure)\b/i.test(trimmed)) return true;
+  // "order"/"book" bare (no "it"/"that") only count as a confirmation when
+  // the whole message is short — otherwise any sentence that merely mentions
+  // an order ("this is my second order") gets misread as "yes, book it".
+  const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+  if (wordCount > 4) return false;
+  return /\bbook( it)?\b/i.test(trimmed)
     || /\border( it)?\b/i.test(trimmed)
     || /\badd (it|that|this)\b/i.test(trimmed)
     || /\b(that one|this one|the cake|their cake|theri cake)\b/i.test(trimmed);

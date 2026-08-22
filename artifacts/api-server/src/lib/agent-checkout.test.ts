@@ -3,6 +3,7 @@ import {
   applyFollowUpAnswer,
   checkoutRecap,
   createOrderCommandBlock,
+  isCheckoutFollowUp,
   isCheckoutRecap,
   missingCheckoutSlot,
   parseNeededByDate,
@@ -38,6 +39,12 @@ describe("agent checkout without a bag", () => {
   it("treats a short name as the answer after the assistant asked", () => {
     const prefs = applyFollowUpAnswer("Ali Khan", "What name should the bakery put on the order?", {});
     expect(prefs.buyerName).toBe("Ali Khan");
+  });
+
+  it("recognises a size question so a bare size answer passes the scope gate", () => {
+    expect(isCheckoutFollowUp("Which size would you like — Box of 6 (PKR 900) or Box of 12 (PKR 1,700)?")).toBe(true);
+    const prefs = applyFollowUpAnswer("Box of 6", "Which size would you like — Box of 6 or Box of 12?", {});
+    expect(prefs.variantLabel).toBe("Box of 6");
   });
 
   it("parses a local date and builds a confirm recap the baker will receive", () => {
