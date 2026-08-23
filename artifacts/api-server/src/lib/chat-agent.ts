@@ -1,4 +1,4 @@
-import { eq, and, desc, ne, asc, gte } from "drizzle-orm";
+import { eq, and, desc, ne, asc, gte, inArray } from "drizzle-orm";
 import {
   db,
   chatMessagesTable,
@@ -23,7 +23,7 @@ import { callLlm } from "./llm.js";
 import { answerNeedsHumanConfirmation, isMenuScopedMessage } from "./agent-safety.js";
 import { logOrderActivity } from "./audit.js";
 import { extractPreferences, buildMemorySummary } from "./buyer-memory.js";
-import { normalizePakistanPhone } from "./phone.js";
+import { normalizePakistanPhone, phoneLookupVariants } from "./phone.js";
 import {
   findSpokenArea,
   greetingShouldYieldToTask,
@@ -803,26 +803,39 @@ export async function processChatMessage(input: ProcessChatInput): Promise<Proce
       ? `instagram:${input.buyerExternalId.trim()}`
       : null);
   if (!buyerId && externalCustomerKey) {
+    // A real Pakistani number can arrive in more than one raw shape
+    // ("923..." from Baileys, "+923..." elsewhere) — normalize it and match
+    // against every shape it could already be stored as, or the same real
+    // customer silently gets a second profile with split order history.
+    // normalizePakistanPhone returns null for Instagram keys and Baileys LID
+    // guest ids, which aren't real phone numbers — those fall back to an
+    // exact match on the raw key, same as before.
+    const normalizedPhone = input.channel === "whatsapp" ? normalizePakistanPhone(externalCustomerKey) : null;
+    const phoneVariants = normalizedPhone
+      ? phoneLookupVariants(externalCustomerKey, normalizedPhone)
+      : [externalCustomerKey];
+
     const [existingCustomer] = await db
       .select()
       .from(customersTable)
       .where(
         and(
           eq(customersTable.bakerId, bakerId),
-          eq(customersTable.whatsappNumber, externalCustomerKey)
+          inArray(customersTable.whatsappNumber, phoneVariants),
         )
       );
 
     if (existingCustomer) {
       buyerId = existingCustomer.id;
     } else {
+      const storedKey = normalizedPhone ?? externalCustomerKey;
       const [newCustomer] = await db
         .insert(customersTable)
         .values({
           name: input.channel === "instagram"
             ? `Instagram Guest (${externalCustomerKey.slice(-6)})`
-            : `WhatsApp Guest (${externalCustomerKey.slice(-4)})`,
-          whatsappNumber: externalCustomerKey,
+            : `WhatsApp Guest (${storedKey.slice(-4)})`,
+          whatsappNumber: storedKey,
           bakerId,
         })
         .returning();
