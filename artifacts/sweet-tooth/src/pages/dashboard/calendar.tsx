@@ -636,7 +636,7 @@ export default function DashboardCalendar() {
                                       />
 
                                       <span className="min-w-0 flex-1 truncate text-[9px] font-semibold text-[#4d404e]">
-                                        #{order.id} Â·{" "}
+                                        #{order.id} ·{" "}
                                         {
                                           order.buyerName
                                         }
@@ -890,14 +890,14 @@ export default function DashboardCalendar() {
 
                         <span className="min-w-0">
                           <span className="block truncate font-serif text-lg font-semibold">
-                            #{order.id} Â·{" "}
+                            #{order.id} ·{" "}
                             {order.buyerName}
                           </span>
 
                           <span className="mt-1 block truncate text-xs text-muted-foreground">
                             {order.buyerArea ||
                               "Area not recorded"}{" "}
-                            Â·{" "}
+                            ·{" "}
                             {order.paymentStatus ===
                             "paid"
                               ? "Payment collected"
