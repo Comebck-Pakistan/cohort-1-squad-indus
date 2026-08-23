@@ -148,8 +148,11 @@ export function extractPreferences(
     if (qty >= 1 && qty <= 20) prefs.quantity = qty;
   }
 
-  const named = message.match(/\b(?:my name is|this is)\s+([A-Za-z][A-Za-z .']{1,40})/i)
-    ?? message.match(/\b(?:i am|i'm)\s+(?!in\b|at\b|from\b)([A-Za-z][A-Za-z .']{1,40})/i);
+  // "this is X" was dropped: it's a generic phrase ("this is my second
+  // order", "this is confusing") that has nothing to do with introducing
+  // yourself, and was overwriting the real buyer name with unrelated text.
+  const named = message.match(/\bmy name is\s+([A-Za-z][A-Za-z .']{1,40})/i)
+    ?? message.match(/\b(?:i am|i'm)\s+(?!in\b|at\b|from\b|not\b|sure\b|done\b|ready\b|here\b|going\b|looking\b|trying\b|sorry\b|happy\b|glad\b)([A-Za-z][A-Za-z .']{1,40})/i);
   if (named?.[1] && !normalizePakistanPhone(named[1])) {
     prefs.buyerName = named[1].replace(/\s+/g, " ").trim().slice(0, 80);
   }

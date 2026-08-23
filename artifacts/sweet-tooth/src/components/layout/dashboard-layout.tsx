@@ -672,7 +672,7 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
                   className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-4 text-left text-sm font-semibold text-red-700 disabled:opacity-50"
                 >
                   <LogOut className="h-5 w-5" />
-                  {isLoggingOut ? "Signing outâ€¦" : "Sign out"}
+                  {isLoggingOut ? "Signing out…" : "Sign out"}
                 </button>
               </div>
             </div>

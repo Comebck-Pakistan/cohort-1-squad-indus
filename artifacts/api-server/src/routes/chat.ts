@@ -6,6 +6,7 @@ import { processChatMessage } from "../lib/chat-agent.js";
 import { rateLimit } from "../middlewares/rate-limiter.js";
 import { requireBakerAuth, requireBakerOwnership } from "../middlewares/auth.js";
 import type { AuthenticatedRequest } from "../middlewares/auth.js";
+import { verifyToken } from "../lib/auth.js";
 import { z } from "zod";
 
 const router = Router();
@@ -46,8 +47,20 @@ router.post("/chat", rateLimit(60, 60 * 1000), async (req, res): Promise<void> =
   });
 });
 
-// Public polling for a browser chat. The random session id acts as a scoped
-// capability; only assistant/human replies are returned, never customer data.
+/**
+ * Serves two very different callers on the same path:
+ *  - the anonymous public web-chat widget, polling for a human-handoff
+ *    reply. The random session id is the only credential it has, so it may
+ *    only ever see "human" role messages, never the buyer's own text or the
+ *    assistant's replies.
+ *  - the baker's own authenticated dashboard (Agent Hub), which needs the
+ *    full transcript to actually render the conversation.
+ * These used to be two separate route registrations for the exact same
+ * method+path — Express always dispatches to the first match, so the
+ * authenticated dashboard handler was dead code and Agent Hub silently only
+ * ever saw human-role messages (i.e. an almost-empty thread). Merged into
+ * one handler that checks for a valid owning baker token first.
+ */
 router.get("/chat/:bakerId/session/:sessionId", rateLimit(120, 60 * 1000), async (req, res): Promise<void> => {
   const parsed = z.object({
     bakerId: z.coerce.number().int().positive(),
@@ -58,6 +71,12 @@ router.get("/chat/:bakerId/session/:sessionId", rateLimit(120, 60 * 1000), async
     return;
   }
   res.setHeader("Cache-Control", "private, no-store");
+
+  const authHeader = req.headers.authorization;
+  const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : undefined;
+  const decoded = token ? verifyToken(token) : null;
+  const isOwningBaker = typeof decoded?.bakerId === "number" && decoded.bakerId === parsed.data.bakerId;
+
   const messages = await db
     .select({ id: chatMessagesTable.id, role: chatMessagesTable.role, content: chatMessagesTable.content, createdAt: chatMessagesTable.createdAt })
     .from(chatMessagesTable)
@@ -66,8 +85,9 @@ router.get("/chat/:bakerId/session/:sessionId", rateLimit(120, 60 * 1000), async
       eq(chatMessagesTable.sessionId, parsed.data.sessionId),
     ))
     .orderBy(chatMessagesTable.createdAt)
-    .limit(100);
-  res.json(messages.filter((message) => message.role === "human"));
+    .limit(isOwningBaker ? 500 : 100);
+
+  res.json(isOwningBaker ? messages : messages.filter((message) => message.role === "human"));
 });
 
 function ownsBakery(req: AuthenticatedRequest, bakerId: number): boolean {
@@ -281,22 +301,6 @@ router.get("/chat/:bakerId/conversations", requireBakerAuth, requireBakerOwnersh
   }
 
   res.json(conversations);
-});
-
-router.get("/chat/:bakerId/session/:sessionId", requireBakerAuth, requireBakerOwnership, async (req, res): Promise<void> => {
-  const bakerId = parseInt(String(req.params.bakerId), 10);
-  const sessionId = String(req.params.sessionId ?? "").trim();
-  if (isNaN(bakerId) || !sessionId || sessionId.length > 200) {
-    res.status(400).json({ error: "Invalid chat session." });
-    return;
-  }
-
-  const messages = await db
-    .select()
-    .from(chatMessagesTable)
-    .where(and(eq(chatMessagesTable.bakerId, bakerId), eq(chatMessagesTable.sessionId, sessionId)))
-    .orderBy(chatMessagesTable.createdAt);
-  res.json(messages);
 });
 
 export default router;

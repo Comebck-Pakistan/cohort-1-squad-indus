@@ -34,6 +34,18 @@ describe("agent intent from Fatima chat", () => {
     expect(hasOrderIntent("I wnat a cake what flavouers are there")).toBe(true);
   });
 
+  it("does not treat 'want to know' as order intent", () => {
+    expect(hasOrderIntent("i want to know about the menu")).toBe(false);
+    expect(hasOrderIntent("i need to check delivery areas")).toBe(false);
+    expect(hasOrderIntent("I want a cake")).toBe(true);
+  });
+
+  it("does not treat a bare mention of 'order' in a long sentence as confirmation", () => {
+    expect(hasBookingConfirmIntent("i have already made one order, this is my second order")).toBe(false);
+    expect(hasBookingConfirmIntent("order it")).toBe(true);
+    expect(hasBookingConfirmIntent("order")).toBe(true);
+  });
+
   it("treats book it / order as continuing the last cake", () => {
     expect(hasBookingConfirmIntent("book it")).toBe(true);
     expect(hasOrderIntent("order")).toBe(true);

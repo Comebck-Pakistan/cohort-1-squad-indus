@@ -8,17 +8,9 @@ import { buildFeedbackAnalytics } from "../lib/order-feedback.js";
 
 const router = Router();
 
-// GET /analytics/baker/:bakerId/:period
-router.get("/analytics/baker/:bakerId/:period", requireBakerAuth, requireBakerOwnership, async (req, res): Promise<void> => {
-  const params = GetBakerAnalyticsParams.safeParse(req.params);
-  if (!params.success) {
-    res.status(400).json({ error: params.error.message });
-    return;
-  }
-  const { bakerId, period } = params.data;
-  const orders = await db.select().from(ordersTable).where(eq(ordersTable.bakerId, bakerId));
-  res.json(buildBakerAnalytics(orders, period));
-});
+// Specific literal routes (/sources, /feedback, /weekly-report) must be
+// registered before the generic /:period route below — otherwise Express
+// matches the wildcard first and treats "sources" etc. as the period value.
 
 // GET /analytics/baker/:bakerId/sources
 router.get("/analytics/baker/:bakerId/sources", requireBakerAuth, requireBakerOwnership, async (req, res): Promise<void> => {
@@ -158,6 +150,19 @@ router.get("/analytics/baker/:bakerId/weekly-report", requireBakerAuth, requireB
     avgResponseTimeSec,
     failedPaymentReviewsCount,
   });
+});
+
+// GET /analytics/baker/:bakerId/:period — kept last: it's a wildcard that
+// would otherwise swallow the literal routes above.
+router.get("/analytics/baker/:bakerId/:period", requireBakerAuth, requireBakerOwnership, async (req, res): Promise<void> => {
+  const params = GetBakerAnalyticsParams.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: params.error.message });
+    return;
+  }
+  const { bakerId, period } = params.data;
+  const orders = await db.select().from(ordersTable).where(eq(ordersTable.bakerId, bakerId));
+  res.json(buildBakerAnalytics(orders, period));
 });
 
 export default router;

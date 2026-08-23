@@ -68,7 +68,7 @@ export const DEMO_BAKER_PROFILES: Record<DemoSlug, DemoBakerProfile> = {
     instagramAgentEnabled: true,
     trialDays: null,
     photoUrl: "https://images.unsplash.com/photo-1556909114-f6e7ad7d3136?w=800&auto=format&fit=crop",
-    greeting: "Assalam-o-Alaikum! Sana's Sweet Studio â€” cakes, cupcakes aur fusion mithai. Kya chahiye?",
+    greeting: "Assalam-o-Alaikum! Sana's Sweet Studio — cakes, cupcakes aur fusion mithai. Kya chahiye?",
     products: [
       {
         name: "Classic Black Forest Cake",
@@ -132,7 +132,7 @@ export const DEMO_BAKER_PROFILES: Record<DemoSlug, DemoBakerProfile> = {
     instagramAgentEnabled: false,
     trialDays: null,
     photoUrl: "https://images.unsplash.com/photo-1464349095431-e9a21285b5f3?w=800&auto=format&fit=crop",
-    greeting: "Welcome to Fatima's Cakery â€” wedding & celebration cakes in Clifton.",
+    greeting: "Welcome to Fatima's Cakery — wedding & celebration cakes in Clifton.",
     products: [
       {
         name: "Fondant Wedding Cake",
@@ -196,7 +196,7 @@ export const DEMO_BAKER_PROFILES: Record<DemoSlug, DemoBakerProfile> = {
     instagramAgentEnabled: false,
     trialDays: 3,
     photoUrl: "https://images.unsplash.com/photo-1558618666-fcd25c85cd64?w=800&auto=format&fit=crop",
-    greeting: "Hi! Browse Amna Bakes menu â€” cookies, banana bread, and more.",
+    greeting: "Hi! Browse Amna Bakes menu — cookies, banana bread, and more.",
     products: [
       {
         name: "Chocolate Chip Cookies",
@@ -221,7 +221,7 @@ export const DEMO_BAKER_PROFILES: Record<DemoSlug, DemoBakerProfile> = {
       },
       {
         name: "Eggless Banana Bread",
-        description: "Moist banana bread â€” fully eggless.",
+        description: "Moist banana bread — fully eggless.",
         basePricePkr: 850,
         recipeCostPkr: 260,
         sizes: [{ label: "Loaf (500g)", pricePkr: 850 }],

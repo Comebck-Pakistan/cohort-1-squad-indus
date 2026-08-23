@@ -52,6 +52,14 @@ describe("extractPreferences", () => {
     expect(prefs.buyerWhatsapp).toBe("+923001234567");
   });
 
+  it("does not mistake a generic 'this is X' sentence for a name introduction", () => {
+    const prefs = extractPreferences(
+      "i have already made one order, this is my second order",
+      { buyerName: "Alisha" },
+    );
+    expect(prefs.buyerName).toBe("Alisha");
+  });
+
   it("picks up I'm-in phrasing and looking-for requests", () => {
     const prefs = extractPreferences("I'm in Clifton and looking for a bento cake", {});
     expect(String(prefs.preferredArea).toLowerCase()).toContain("clifton");

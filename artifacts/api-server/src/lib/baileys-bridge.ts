@@ -85,12 +85,10 @@ async function toQrDataUrl(qr: string): Promise<string | null> {
 }
 
 function jidToPhone(jid: string): string {
-  return normalizePhone(jid.split("@")[0] ?? "");
-}
-
-function phoneToJid(phone: string): string {
-  const digits = normalizePhone(phone);
-  return `${digits}@s.whatsapp.net`;
+  // Multi-device JIDs are "<number>:<deviceId>@s.whatsapp.net" — strip the
+  // device suffix before extracting digits, or it gets glued onto the number.
+  const user = jid.split("@")[0] ?? "";
+  return normalizePhone(user.split(":")[0] ?? "");
 }
 
 export function getBaileysStatus(): BaileysStatus {
@@ -112,16 +110,25 @@ export function getBaileysStatus(): BaileysStatus {
   };
 }
 
-export async function sendBaileysText(to: string, body: string): Promise<boolean> {
+/**
+ * `jid` must be the exact remoteJid the inbound message came from — not a
+ * phone number reconstructed via phoneToJid(). Newer WhatsApp accounts often
+ * show up as "<opaque-id>@lid" rather than "<number>@s.whatsapp.net"; that
+ * opaque id is not a real phone number, so rebuilding "<id>@s.whatsapp.net"
+ * points at a non-existent account and the send silently goes nowhere (no
+ * error, no delivery). Echoing the original jid back always works.
+ */
+export async function sendBaileysText(jid: string, body: string): Promise<boolean> {
   if (!sock || status !== "connected") {
     logger.warn("Baileys socket not connected — cannot send");
     return false;
   }
   try {
-    await sock.sendMessage(phoneToJid(to), { text: body });
+    await sock.sendMessage(jid, { text: body });
+    logger.info({ jid }, "WhatsApp reply delivered (baileys)");
     return true;
   } catch (err) {
-    logger.error({ err, to }, "Baileys send failed");
+    logger.error({ err, jid }, "Baileys send failed");
     return false;
   }
 }
@@ -130,7 +137,11 @@ export function isBaileysConnectedForBaker(bakerId: number): boolean {
   return status === "connected" && resolveBakerId() === bakerId;
 }
 
-async function handleInbound(msg: WhatsAppInboundMessage, payloadHash: string): Promise<void> {
+async function handleInbound(
+  msg: WhatsAppInboundMessage,
+  payloadHash: string,
+  remoteJid: string,
+): Promise<void> {
   const baker = await loadBaker();
   if (!baker) {
     logger.warn({ bakerId: resolveBakerId() }, "Baileys inbound: baker not found");
@@ -142,7 +153,7 @@ async function handleInbound(msg: WhatsAppInboundMessage, payloadHash: string): 
     baker,
     msg,
     payloadHash,
-    sendText: sendBaileysText,
+    sendText: (_to, body) => sendBaileysText(remoteJid, body),
   });
 }
 
@@ -228,6 +239,10 @@ export async function startBaileysBridge(): Promise<BaileysStatus> {
           phoneNumber = null;
           qrDataUrl = null;
           lastError = "Session logged out. Start again and scan a new QR.";
+          logger.warn(
+            { code, errMessage: (lastDisconnect?.error as any)?.message },
+            "Baileys closed with loggedOut reason",
+          );
           return;
         }
         status = "starting";
@@ -272,12 +287,14 @@ export async function startBaileysBridge(): Promise<BaileysStatus> {
             displayPhoneNumber: phoneNumber ?? undefined,
           };
 
+          logger.info({ from, hasImage }, "Baileys message received");
+
           const payloadHash = crypto
             .createHash("sha256")
             .update(`${messageId}:${from}:${msg.text}`)
             .digest("hex");
 
-          await handleInbound(msg, payloadHash);
+          await handleInbound(msg, payloadHash, remoteJid);
         }
       } catch (err) {
         logger.error({ err }, "Baileys messages.upsert failed");
@@ -310,7 +327,16 @@ export async function stopBaileysBridge(logout = false): Promise<BaileysStatus> 
   connecting = false;
   status = logout ? "logged_out" : "disabled";
   qrDataUrl = null;
-  if (logout) phoneNumber = null;
+  if (logout) {
+    phoneNumber = null;
+    // Wipe saved creds too — otherwise the next start reconnects with the
+    // same stale session instead of issuing a fresh QR for a new number.
+    try {
+      fs.rmSync(authDir(), { recursive: true, force: true });
+    } catch (err) {
+      logger.warn({ err }, "Could not clear Baileys auth dir");
+    }
+  }
   return getBaileysStatus();
 }
 

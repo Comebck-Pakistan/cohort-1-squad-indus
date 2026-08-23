@@ -5,7 +5,7 @@ import { Bot, Send, Sparkles } from "lucide-react";
 const DEMO_PROMPTS = [
   "Do you have eggless options?",
   "What are your delivery areas?",
-  "I need a birthday cake for Saturday â€” what do you recommend?",
+  "I need a birthday cake for Saturday — what do you recommend?",
   "Any active discounts right now?",
 ];
 
@@ -19,7 +19,7 @@ export function AgentPlayground({ bakerId, bakeryName }: { bakerId: number; bake
       id: "welcome",
       role: "assistant",
       content: bakeryName
-        ? `Assalam-o-Alaikum! I'm the ${bakeryName} assistant. Ask me about the menu, delivery, or dietary options â€” exactly like a buyer would.`
+        ? `Assalam-o-Alaikum! I'm the ${bakeryName} assistant. Ask me about the menu, delivery, or dietary options — exactly like a buyer would.`
         : "Ask a test question to preview how your shop assistant replies to buyers.",
     },
   ]);
@@ -105,7 +105,7 @@ export function AgentPlayground({ bakerId, bakeryName }: { bakerId: number; bake
           </div>
         ))}
         {sendMessage.isPending && (
-          <p className="text-xs text-muted-foreground animate-pulse">Agent is typingâ€¦</p>
+          <p className="text-xs text-muted-foreground animate-pulse">Agent is typing…</p>
         )}
       </div>
 
@@ -120,7 +120,7 @@ export function AgentPlayground({ bakerId, bakeryName }: { bakerId: number; bake
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Type a buyer questionâ€¦"
+          placeholder="Type a buyer question…"
           className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
         />
         <button

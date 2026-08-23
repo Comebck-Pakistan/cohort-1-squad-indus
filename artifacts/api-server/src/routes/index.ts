@@ -36,6 +36,12 @@ router.use(ordersRouter);
 router.use(cartRouter);
 router.use(reviewsRouter);
 router.use(customersRouter);
+// khataRouter must be registered before analyticsRouter: both mount routes
+// under /analytics/baker/:bakerId/..., and analyticsRouter ends with a
+// wildcard /:period route that would otherwise swallow khataRouter's
+// specific /khata path (Express matches by registration order across all
+// routers, not per-file).
+router.use(khataRouter);
 router.use(analyticsRouter);
 router.use(chatRouter);
 router.use(knowledgeRouter);
@@ -46,7 +52,6 @@ router.use(instagramRouter);
 router.use(metaConnectRouter);
 router.use(broadcastRouter);
 router.use(adminRouter);
-router.use(khataRouter);
 router.use(billingRouter);
 
 export default router;

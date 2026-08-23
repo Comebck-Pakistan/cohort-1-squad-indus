@@ -17,6 +17,7 @@ import { processInboundWhatsAppMessage } from "../lib/whatsapp-inbound.js";
 import { decryptSecret } from "../lib/secret-box.js";
 
 const router = Router();
+const DEFAULT_TEST_BAKER_SLUG = "sana-sweet-studio";
 
 function resolveVerifyToken(bakerToken?: string | null): string | undefined {
   return bakerToken ?? process.env.META_WEBHOOK_VERIFY_TOKEN ?? process.env.WHATSAPP_VERIFY_TOKEN;
@@ -114,6 +115,14 @@ async function findBakerForInbound(
     return conf.whatsappPhoneNumberId === phoneNumberId;
   });
   if (byPhoneId?.whatsappAgentEnabled) return { baker: byPhoneId };
+
+  if (process.env.WHATSAPP_PHONE_NUMBER_ID === phoneNumberId) {
+    const testBakerSlug = process.env.WHATSAPP_TEST_BAKER_SLUG ?? DEFAULT_TEST_BAKER_SLUG;
+    const testBaker =
+      bakers.find((b) => b.slug === testBakerSlug) ??
+      bakers.find((b) => b.whatsappAgentEnabled && b.agentActive);
+    if (testBaker?.whatsappAgentEnabled) return { baker: testBaker };
+  }
 
   if (displayPhoneNumber) {
     const byDisplay = bakers.find(

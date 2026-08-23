@@ -50,6 +50,12 @@ export async function sendWhatsAppTextMessage(
     return false;
   }
 
+  const data = await res.json().catch(() => null) as { messages?: Array<{ id?: string }> } | null;
+  logger.info(
+    { phoneNumberId, to: recipient, messageId: data?.messages?.[0]?.id },
+    "WhatsApp reply delivered",
+  );
+
   return true;
 }
 

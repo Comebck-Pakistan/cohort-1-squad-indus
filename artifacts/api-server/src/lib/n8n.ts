@@ -18,8 +18,9 @@ export type N8nEvent =
 
 /** Forward non-secret operational events to an n8n Webhook when configured. */
 export async function sendN8nEvent(event: N8nEvent, payload: Record<string, unknown>): Promise<void> {
-  const url = process.env.N8N_WEBHOOK_URL;
+  const url = process.env.N8N_WEBHOOK_URL?.trim();
   if (!url) return;
+  if (url.includes("your-n8n.example") || url.includes("replace-with")) return;
 
   try {
     const response = await fetch(url, {
