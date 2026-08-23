@@ -16,6 +16,7 @@ import {
 } from "@/lib/catalog-product";
 import { isPublicImageUrl, photoUrlFieldPlaceholder, photoUrlFieldValue, uploadBakerImage } from "@/lib/image-upload";
 import { SafeImage } from "@/components/ui/safe-image";
+import { resolveSizesForSubmit, SizesEditor, type SizeRow } from "@/components/dashboard/sizes-editor";
 
 const SUGGESTION_TAGS = [
   "Birthday", "Eid", "Wedding", "Anniversary", "Tea party", "Corporate", "Kids party", "Eggless favourite",
@@ -38,7 +39,17 @@ type ProductShape = {
   allergens?: string[];
   suggestionTags?: string[];
   dietaryTags?: string[];
+  sizes?: Array<{ label: string; pricePkr: number }> | null;
 };
+
+function initialSizeRows(sizes: ProductShape["sizes"]): SizeRow[] {
+  const list = sizes ?? [];
+  // A lone auto-generated "Standard" entry just mirrors the base price —
+  // don't show it as a size row, or every single-price product looks like
+  // it already has one size defined.
+  if (list.length === 0 || (list.length === 1 && list[0].label === "Standard")) return [];
+  return list.map((size) => ({ label: size.label, pricePkr: String(size.pricePkr) }));
+}
 
 const inputClass = "mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm";
 
@@ -68,6 +79,7 @@ export function ProductEditorPanel({
   const [dietaryTags, setDietaryTags] = useState<string[]>(product.dietaryTags ?? []);
   const [suggestionTags, setSuggestionTags] = useState<string[]>(product.suggestionTags ?? []);
   const [recipeCostPkr, setRecipeCostPkr] = useState(String(product.recipeCostPkr ?? ""));
+  const [sizeRows, setSizeRows] = useState<SizeRow[]>(initialSizeRows(product.sizes));
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
 
@@ -87,6 +99,7 @@ export function ProductEditorPanel({
     setDietaryTags(product.dietaryTags ?? []);
     setSuggestionTags(product.suggestionTags ?? []);
     setRecipeCostPkr(product.recipeCostPkr != null ? String(product.recipeCostPkr) : "");
+    setSizeRows(initialSizeRows(product.sizes));
     setError(null);
   }, [product]);
 
@@ -118,6 +131,11 @@ export function ProductEditorPanel({
       setError("Paste a public image URL or upload a photo.");
       return;
     }
+    const { sizes, error: sizesError } = resolveSizesForSubmit(sizeRows);
+    if (sizesError) {
+      setError(sizesError);
+      return;
+    }
     const ingredients = ingredientsText
       .split(",")
       .map((s) => s.trim())
@@ -131,6 +149,7 @@ export function ProductEditorPanel({
           category,
           photoUrl: photoUrl.trim() || undefined,
           basePricePkr: price,
+          sizes,
           isAvailable,
           leadTimeDays: parseInt(leadTimeDays, 10) || 1,
           leadTimeHours: leadTimeHours ? parseInt(leadTimeHours, 10) : null,
@@ -209,7 +228,12 @@ export function ProductEditorPanel({
               onChange={(e) => setBasePricePkr(e.target.value.replace(/\D/g, "").slice(0, 6))}
               className={inputClass}
             />
+            <p className="mt-1 text-xs text-muted-foreground">
+              Used as the price whenever no sizes are added below.
+            </p>
           </section>
+
+          <SizesEditor rows={sizeRows} onChange={setSizeRows} />
 
           <section>
             <label className="text-xs font-semibold">

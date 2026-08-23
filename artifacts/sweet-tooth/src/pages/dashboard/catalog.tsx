@@ -1,6 +1,7 @@
 import { DashboardLayout } from "@/components/layout/dashboard-layout";
 import { ProductEditorPanel } from "@/components/dashboard/product-editor";
 import { LeadTimeFields } from "@/components/dashboard/lead-time-fields";
+import { resolveSizesForSubmit, SizesEditor, type SizeRow } from "@/components/dashboard/sizes-editor";
 import { useBuyerSession } from "@/hooks/use-session";
 import {
   getGetBakerProductsQueryKey,
@@ -100,6 +101,7 @@ export default function DashboardCatalog() {
     leadTimeDays: "1",
     leadTimeHours: "0",
   });
+  const [createSizeRows, setCreateSizeRows] = useState<SizeRow[]>([]);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   const [createError, setCreateError] = useState<
@@ -204,6 +206,7 @@ export default function DashboardCatalog() {
       leadTimeDays: "1",
       leadTimeHours: "0",
     });
+    setCreateSizeRows([]);
   };
 
   const handleCreateProduct = (event: FormEvent) => {
@@ -234,6 +237,12 @@ export default function DashboardCatalog() {
       return;
     }
 
+    const { sizes, error: sizesError } = resolveSizesForSubmit(createSizeRows);
+    if (sizesError) {
+      setCreateError(sizesError);
+      return;
+    }
+
     createProduct.mutate(
       {
         data: {
@@ -246,12 +255,7 @@ export default function DashboardCatalog() {
           isAvailable: true,
           leadTimeDays,
           leadTimeHours,
-          sizes: [
-            {
-              label: "Standard",
-              pricePkr: price,
-            },
-          ],
+          sizes,
         },
       },
       {
@@ -1200,6 +1204,8 @@ export default function DashboardCatalog() {
                   />
                 </FormField>
               </div>
+
+              <SizesEditor rows={createSizeRows} onChange={setCreateSizeRows} />
 
               <FormField label="Photo URL or upload">
                 <input
