@@ -665,8 +665,8 @@ export default function DashboardCustomers() {
           aria-modal="true"
           aria-labelledby="offer-title"
         >
-          <div className="w-full max-w-xl overflow-hidden rounded-3xl border border-border bg-background text-foreground shadow-2xl">
-            <div className="flex items-start justify-between border-b border-border px-5 py-5 sm:px-6">
+          <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border border-border bg-background text-foreground shadow-2xl">
+            <div className="flex shrink-0 items-start justify-between border-b border-border px-5 py-5 sm:px-6">
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-secondary">
                   Personalized outreach
@@ -700,7 +700,7 @@ export default function DashboardCustomers() {
               </button>
             </div>
 
-            <div className="px-5 py-5 sm:px-6">
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
               <div className="rounded-2xl border border-[#e5cfd9] bg-accent px-4 py-3 text-xs leading-5 text-muted-foreground">
                 Use{" "}
                 <code className="rounded-md bg-white px-1.5 py-1 font-mono font-semibold text-primary">
@@ -744,7 +744,7 @@ export default function DashboardCustomers() {
               ) : null}
             </div>
 
-            <div className="flex justify-end gap-3 border-t border-border px-5 py-4 sm:px-6">
+            <div className="flex shrink-0 justify-end gap-3 border-t border-border px-5 py-4 sm:px-6">
               <button
                 type="button"
                 onClick={() =>
