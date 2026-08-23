@@ -1109,9 +1109,9 @@ export default function DashboardCatalog() {
           <form
             data-quest="product-form"
             onSubmit={handleCreateProduct}
-            className="w-full max-w-xl overflow-hidden rounded-3xl border border-border bg-background text-foreground shadow-2xl"
+            className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border border-border bg-background text-foreground shadow-2xl"
           >
-            <div className="flex items-start justify-between border-b border-border px-5 py-5 sm:px-6">
+            <div className="flex shrink-0 items-start justify-between border-b border-border px-5 py-5 sm:px-6">
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-secondary">
                   New menu item
@@ -1141,7 +1141,7 @@ export default function DashboardCatalog() {
               </button>
             </div>
 
-            <div className="space-y-4 px-5 py-5 sm:px-6">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-5 sm:px-6">
               <FormField label="Product name">
                 <input
                   required
@@ -1286,7 +1286,7 @@ export default function DashboardCatalog() {
               ) : null}
             </div>
 
-            <div className="flex justify-end gap-3 border-t border-border px-5 py-4 sm:px-6">
+            <div className="flex shrink-0 justify-end gap-3 border-t border-border px-5 py-4 sm:px-6">
               <button
                 type="button"
                 onClick={closeCreate}
