@@ -464,7 +464,12 @@ export async function generateAgentReply(
       const sizes = (mentionedProduct.sizes as Array<{ label: string; pricePkr: number }> | null) ?? [];
       const messageVariant = matchProductVariant(message, sizes);
       const storedVariantLabel = typeof buyerPrefs.variantLabel === "string" ? buyerPrefs.variantLabel : undefined;
-      const storedVariant = sizes.find((size) => size.label === storedVariantLabel);
+      // The remembered answer is whatever raw text the buyer typed (see
+      // applyFollowUpAnswer), which may echo the price back ("1 Kg (PKR
+      // 6,500)") — match it the same fuzzy way as a live message instead of
+      // requiring it to equal the bare label exactly, or it silently stops
+      // being recognised and the flow loops back to asking for size again.
+      const storedVariant = storedVariantLabel ? matchProductVariant(storedVariantLabel, sizes) : undefined;
       // No ambiguity with exactly one size — resolve it without asking.
       const resolvedVariant = messageVariant ?? storedVariant ?? (sizes.length === 1 ? sizes[0] : undefined);
       if (resolvedVariant) buyerPrefs.variantLabel = resolvedVariant.label;
@@ -878,9 +883,25 @@ export async function processChatMessage(input: ProcessChatInput): Promise<Proce
     .where(eq(bakersTable.id, bakerId))
     .limit(1);
   const catalogNames = await db
-    .select({ name: productsTable.name })
+    .select({ name: productsTable.name, sizes: productsTable.sizes })
     .from(productsTable)
     .where(eq(productsTable.bakerId, bakerId));
+
+  // extractPreferences/applyFollowUpAnswer are product-agnostic, so a size
+  // reply ("1 Kg", or "1 Kg (PKR 6,500)" echoing the price back) never gets
+  // resolved into a real variant when preferences are replayed/persisted —
+  // only when the live checkout branch happens to see it directly. That
+  // silently drops the size after one turn unless the message immediately
+  // preceding it was the literal "which size" question. Resolve it here too,
+  // against whichever product is currently tracked, and store the clean
+  // label rather than the raw reply so later exact-ish matching stays solid.
+  function resolveVariantLabel(text: string, prefs: Record<string, unknown>): string | undefined {
+    const lastItem = typeof prefs.lastItem === "string" ? prefs.lastItem.toLowerCase().trim() : "";
+    if (!lastItem) return undefined;
+    const product = catalogNames.find((p) => p.name.toLowerCase().trim() === lastItem);
+    const sizes = (product?.sizes as Array<{ label: string; pricePkr: number }> | null) ?? [];
+    return matchProductVariant(text, sizes)?.label;
+  }
   // Replay the whole session (user + assistant turns, in order) instead of
   // folding user text alone. A bare reply to the bot's own question
   // ("Alisha", "Gulberg", "pickup") only means "name" / "area" / fulfilment
@@ -908,6 +929,8 @@ export async function processChatMessage(input: ProcessChatInput): Promise<Proce
         catalogNames.map((row) => row.name),
       );
       Object.assign(replayedPrefs, applyFollowUpAnswer(turn.content, precedingAssistantText, replayedPrefs));
+      const variant = resolveVariantLabel(turn.content, replayedPrefs);
+      if (variant) replayedPrefs.variantLabel = variant;
     } else if (turn.role === "assistant") {
       precedingAssistantText = turn.content;
     }
@@ -1184,6 +1207,8 @@ export async function processChatMessage(input: ProcessChatInput): Promise<Proce
       ? historyPreferences.lastAssistantText
       : "";
     Object.assign(updatedPrefs, applyFollowUpAnswer(message, lastAssistantTextForPersist, updatedPrefs));
+    const persistedVariant = resolveVariantLabel(message, updatedPrefs);
+    if (persistedVariant) updatedPrefs.variantLabel = persistedVariant;
     delete updatedPrefs.lastAssistantText;
     const newCount = (memory?.messageCount ?? 0) + 2;
     const newSummary = buildMemorySummary({
