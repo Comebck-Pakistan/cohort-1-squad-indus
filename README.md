@@ -75,7 +75,7 @@ API: copy `artifacts/api-server/.env.example` → `artifacts/api-server/.env`. L
 
 Frontend: copy `artifacts/sweet-tooth/.env.example` → `.env`. For local Vite, leave `VITE_API_URL` unset so `/api` proxies to port 8080.
 
-If ApplyOne (or another app) already uses **5173**, run Sweet Tooth on **5180**:
+ run Sweet Tooth on **5180**:
 
 ```powershell
 $env:PORT='5180'; pnpm --filter @workspace/sweet-tooth run dev
